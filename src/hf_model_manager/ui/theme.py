@@ -1,0 +1,359 @@
+"""Visual design tokens, palette and global stylesheet."""
+from __future__ import annotations
+
+import sys
+
+from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtWidgets import QApplication
+
+
+class C:
+    """Colour tokens for the dark modern theme."""
+
+    BG = "#0E1117"
+    BG_SIDEBAR = "#12161F"
+    SURFACE = "#171C26"
+    SURFACE_2 = "#1E2432"
+    SURFACE_3 = "#252C3D"
+    BORDER = "#272F40"
+    BORDER_LIGHT = "#39445C"
+    TEXT = "#E9EDF6"
+    TEXT_MUTED = "#8F99AE"
+    TEXT_FAINT = "#616B80"
+    ACCENT = "#6D8BFF"
+    ACCENT_2 = "#9A7BFF"
+    ACCENT_DIM = "#3E4F96"
+    OK = "#3DDC97"
+    WARN = "#F7B955"
+    ERR = "#FF6B7A"
+    INFO = "#4CC9F0"
+    PURPLE = "#C084FC"
+    SHADOW = "#05070B"
+
+
+# Platform appropriate UI fonts (first installed family wins).
+if sys.platform == "win32":
+    FONT_FAMILIES = ["Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei"]
+elif sys.platform == "darwin":
+    FONT_FAMILIES = ["PingFang SC", "SF Pro Text", "Helvetica Neue"]
+else:
+    FONT_FAMILIES = ["Noto Sans CJK SC", "Noto Sans", "WenQuanYi Micro Hei", "DejaVu Sans", "Liberation Sans"]
+FONT_FAMILIES_CSS = ", ".join(f'"{name}"' for name in FONT_FAMILIES) + ", sans-serif"
+
+
+# Helper values used by custom painting (kept as plain tuples for speed).
+def qcolor(hex_value: str, alpha: float = 1.0) -> QColor:
+    color = QColor(hex_value)
+    color.setAlphaF(alpha)
+    return color
+
+
+def mix(a: str, b: str, t: float) -> QColor:
+    ca, cb = QColor(a), QColor(b)
+    t = max(0.0, min(1.0, t))
+    r = ca.red() + (cb.red() - ca.red()) * t
+    g = ca.green() + (cb.green() - ca.green()) * t
+    bl = ca.blue() + (cb.blue() - ca.blue()) * t
+    return QColor(int(round(r)), int(round(g)), int(round(bl)))
+
+
+PILL_KINDS = {
+    # kind: (foreground, background-alpha)
+    "accent": (C.ACCENT, 0.16),
+    "ok": (C.OK, 0.14),
+    "warn": (C.WARN, 0.15),
+    "err": (C.ERR, 0.15),
+    "info": (C.INFO, 0.14),
+    "purple": (C.PURPLE, 0.15),
+    "muted": (C.TEXT_MUTED, 0.12),
+}
+
+
+def build_stylesheet() -> str:
+    return f"""
+* {{
+    outline: 0;
+}}
+QWidget {{
+    color: {C.TEXT};
+    font-family: {FONT_FAMILIES_CSS};
+    font-size: 10pt;
+}}
+QMainWindow, QDialog {{
+    background: {C.BG};
+}}
+QToolTip {{
+    background: {C.SURFACE_3};
+    color: {C.TEXT};
+    border: 1px solid {C.BORDER_LIGHT};
+    border-radius: 6px;
+    padding: 5px 8px;
+}}
+QFrame#sidebar {{
+    background: transparent;
+    border: none;
+}}
+QFrame#content {{
+    background: transparent;
+}}
+QLabel#pageTitle {{
+    font-size: 21pt;
+    font-weight: 700;
+    color: {C.TEXT};
+}}
+QLabel#pageSubtitle {{
+    font-size: 10pt;
+    color: {C.TEXT_MUTED};
+}}
+QLabel#sectionTitle {{
+    font-size: 11pt;
+    font-weight: 600;
+    color: {C.TEXT};
+}}
+QLabel#muted {{
+    color: {C.TEXT_MUTED};
+}}
+QLabel#faint {{
+    color: {C.TEXT_FAINT};
+    font-size: 9pt;
+}}
+QLabel#errorText {{
+    color: {C.ERR};
+}}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
+    background: {C.SURFACE_2};
+    color: {C.TEXT};
+    border: 1px solid {C.BORDER};
+    border-radius: 10px;
+    padding: 8px 12px;
+    min-height: 20px;
+    selection-background-color: {C.ACCENT};
+    selection-color: white;
+}}
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {{
+    border-color: {C.BORDER_LIGHT};
+}}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+    border-color: {C.ACCENT};
+    background: {C.SURFACE_3};
+}}
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{
+    color: {C.TEXT_FAINT};
+    background: {C.SURFACE};
+}}
+QLineEdit#searchInput {{
+    border-radius: 13px;
+    padding: 10px 14px 10px 8px;
+    font-size: 10.5pt;
+}}
+QComboBox {{
+    padding-right: 28px;
+    combobox-popup: 0;
+}}
+QComboBox::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 26px;
+    border: none;
+    background: transparent;
+}}
+QComboBox::down-arrow {{
+    image: none;
+    width: 0;
+    height: 0;
+}}
+QComboBox QAbstractItemView {{
+    background: {C.SURFACE_2};
+    color: {C.TEXT};
+    border: 1px solid {C.BORDER_LIGHT};
+    border-radius: 8px;
+    padding: 4px;
+    outline: 0;
+    selection-background-color: {C.SURFACE_3};
+    selection-color: {C.TEXT};
+}}
+QComboBox QAbstractItemView::item {{
+    padding: 6px 10px;
+    border-radius: 6px;
+    min-height: 24px;
+}}
+QComboBox QAbstractItemView::item:hover {{
+    background: {C.SURFACE_3};
+}}
+QSpinBox::up-button, QSpinBox::down-button,
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
+    width: 18px;
+    border: none;
+    background: transparent;
+}}
+QSpinBox::up-button:hover, QSpinBox::down-button:hover,
+QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {{
+    background: {C.SURFACE_3};
+    border-radius: 4px;
+}}
+QPushButton {{
+    border: none;
+    border-radius: 10px;
+    padding: 9px 16px;
+    background: {C.SURFACE_2};
+    color: {C.TEXT};
+    font-weight: 500;
+    min-height: 20px;
+}}
+QPushButton:hover {{
+    background: {C.SURFACE_3};
+}}
+QPushButton:pressed {{
+    background: {C.BORDER};
+}}
+QPushButton:disabled {{
+    color: {C.TEXT_FAINT};
+    background: {C.SURFACE};
+}}
+QPushButton[variant="primary"] {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {C.ACCENT}, stop:1 {C.ACCENT_2});
+    color: #FFFFFF;
+    font-weight: 600;
+}}
+QPushButton[variant="primary"]:hover {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7F9BFF, stop:1 #AC90FF);
+}}
+QPushButton[variant="primary"]:pressed {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #5B78E6, stop:1 #8668E6);
+}}
+QPushButton[variant="primary"]:disabled {{
+    background: {C.ACCENT_DIM};
+    color: #C9D2EA;
+}}
+QPushButton[variant="ghost"] {{
+    background: transparent;
+    color: {C.TEXT_MUTED};
+    border: 1px solid transparent;
+}}
+QPushButton[variant="ghost"]:hover {{
+    background: {C.SURFACE_2};
+    color: {C.TEXT};
+}}
+QPushButton[variant="secondary"] {{
+    background: transparent;
+    border: 1px solid {C.BORDER_LIGHT};
+    color: {C.TEXT};
+}}
+QPushButton[variant="secondary"]:hover {{
+    background: {C.SURFACE_2};
+    border-color: {C.ACCENT};
+}}
+QPushButton[variant="danger"] {{
+    background: rgba(255, 107, 122, 0.12);
+    color: {C.ERR};
+}}
+QPushButton[variant="danger"]:hover {{
+    background: rgba(255, 107, 122, 0.22);
+}}
+QPushButton[variant="danger"]:disabled {{
+    background: {C.SURFACE};
+    color: {C.TEXT_FAINT};
+}}
+QPushButton[size="small"] {{
+    padding: 5px 12px;
+    border-radius: 8px;
+    font-size: 9.5pt;
+    min-height: 18px;
+}}
+QPushButton[flat="true"] {{
+    background: transparent;
+    padding: 6px;
+    border-radius: 8px;
+}}
+QPushButton[flat="true"]:hover {{
+    background: {C.SURFACE_3};
+}}
+QScrollArea {{
+    background: transparent;
+    border: none;
+}}
+QScrollArea > QWidget > QWidget {{
+    background: transparent;
+}}
+QScrollBar:vertical {{
+    background: transparent;
+    width: 10px;
+    margin: 2px;
+}}
+QScrollBar::handle:vertical {{
+    background: {C.BORDER_LIGHT};
+    border-radius: 3px;
+    min-height: 36px;
+}}
+QScrollBar::handle:vertical:hover {{
+    background: #4A5876;
+}}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+    background: transparent;
+    height: 0;
+}}
+QScrollBar:horizontal {{
+    background: transparent;
+    height: 10px;
+    margin: 2px;
+}}
+QScrollBar::handle:horizontal {{
+    background: {C.BORDER_LIGHT};
+    border-radius: 3px;
+    min-width: 36px;
+}}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
+    background: transparent;
+    width: 0;
+}}
+QCheckBox {{
+    color: {C.TEXT};
+    spacing: 8px;
+}}
+QMenu {{
+    background: {C.SURFACE_2};
+    border: 1px solid {C.BORDER_LIGHT};
+    border-radius: 8px;
+    padding: 4px;
+}}
+QMenu::item {{
+    padding: 6px 18px;
+    border-radius: 6px;
+}}
+QMenu::item:selected {{
+    background: {C.SURFACE_3};
+}}
+QSplitter::handle {{
+    background: {C.BORDER};
+}}
+"""
+
+
+def apply_theme(app: QApplication) -> None:
+    app.setStyle("Fusion")
+    font = QFont()
+    font.setFamilies(FONT_FAMILIES)
+    font.setPointSize(10)
+    font.setStyleStrategy(QFont.PreferAntialias)
+    app.setFont(font)
+
+    palette = QPalette()
+    palette.setColor(QPalette.Window, QColor(C.BG))
+    palette.setColor(QPalette.WindowText, QColor(C.TEXT))
+    palette.setColor(QPalette.Base, QColor(C.SURFACE))
+    palette.setColor(QPalette.AlternateBase, QColor(C.SURFACE_2))
+    palette.setColor(QPalette.Text, QColor(C.TEXT))
+    palette.setColor(QPalette.Button, QColor(C.SURFACE_2))
+    palette.setColor(QPalette.ButtonText, QColor(C.TEXT))
+    palette.setColor(QPalette.ToolTipBase, QColor(C.SURFACE_3))
+    palette.setColor(QPalette.ToolTipText, QColor(C.TEXT))
+    palette.setColor(QPalette.Highlight, QColor(C.ACCENT))
+    palette.setColor(QPalette.HighlightedText, QColor("#FFFFFF"))
+    palette.setColor(QPalette.PlaceholderText, QColor(C.TEXT_FAINT))
+    palette.setColor(QPalette.Link, QColor(C.ACCENT))
+    palette.setColor(QPalette.Disabled, QPalette.Text, QColor(C.TEXT_FAINT))
+    palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(C.TEXT_FAINT))
+    app.setPalette(palette)
+    app.setStyleSheet(build_stylesheet())

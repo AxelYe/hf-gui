@@ -1,0 +1,329 @@
+"""Application settings page."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QFileDialog, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QSpinBox, QVBoxLayout,
+    QWidget,
+)
+
+from ...config import (
+    CONCURRENCY_MAX, CONCURRENCY_MIN, MIRROR_ENDPOINT, OFFICIAL_ENDPOINT, Settings,
+    normalize_endpoint, normalize_proxy, normalize_token,
+)
+from ..context import AppContext
+from ..fmt import format_bytes
+from ..theme import C
+from ..widgets import ComboBox, SurfaceCard
+from .common import PageHeader, ScrollColumn, make_button
+
+
+class SettingsPage(QWidget):
+    settingsApplied = Signal()
+
+    def __init__(self, ctx: AppContext, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.ctx = ctx
+        self._labels: dict[str, QLabel] = {}
+        self._hints: dict[str, QLabel] = {}
+        self._placeholder_labels: dict[str, tuple] = {}
+        self._token_visible = False
+        self._build()
+        self._fill(ctx.settings)
+
+    # ------------------------------------------------------------------ build
+    def _card(self, layout: QVBoxLayout, title_key: str) -> QVBoxLayout:
+        card = SurfaceCard(radius=14, base=C.SURFACE, border=C.BORDER)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(20, 16, 20, 18)
+        lay.setSpacing(14)
+        title = QLabel(self.ctx.tr(title_key))
+        title.setObjectName("sectionTitle")
+        self._labels[title_key] = title
+        lay.addWidget(title)
+        layout.addWidget(card)
+        return lay
+
+    def _field(self, lay: QVBoxLayout, label_key: str, widgets: list[tuple[QWidget, int]],
+               hint_key: str | None = None, trailing_stretch: bool = False) -> QVBoxLayout:
+        tr = self.ctx.tr
+        box = QVBoxLayout()
+        box.setSpacing(6)
+        label = QLabel(tr(label_key))
+        label.setStyleSheet(f"color: {C.TEXT}; font-size: 10pt; font-weight: 600;")
+        self._labels[label_key] = label
+        box.addWidget(label)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        for widget, stretch in widgets:
+            row.addWidget(widget, stretch)
+        if trailing_stretch:
+            row.addStretch(1)
+        box.addLayout(row)
+        if hint_key:
+            hint = QLabel(tr(hint_key))
+            hint.setWordWrap(True)
+            hint.setStyleSheet(f"color: {C.TEXT_MUTED}; font-size: 8.5pt;")
+            self._hints[hint_key] = hint
+            box.addWidget(hint)
+        lay.addLayout(box)
+        return box
+
+    def _build(self) -> None:
+        tr = self.ctx.tr
+        root = QVBoxLayout(self)
+        root.setContentsMargins(28, 24, 22, 12)
+        root.setSpacing(14)
+
+        self.header = PageHeader(tr("settings.title"), tr("settings.subtitle"))
+        root.addWidget(self.header)
+
+        self.scroll = ScrollColumn()
+        body = self.scroll.body
+        self.form = QWidget()
+        self.form.setMaximumWidth(880)
+        self.form.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.form_layout = QVBoxLayout(self.form)
+        self.form_layout.setContentsMargins(0, 0, 0, 4)
+        self.form_layout.setSpacing(14)
+        body.addWidget(self.form)
+        body.addStretch(1)
+        root.addWidget(self.scroll, 1)
+
+        # ---- network ----
+        net = self._card(self.form_layout, "settings.section_network")
+        self.endpoint_edit = QLineEdit()
+        self.endpoint_edit.setPlaceholderText(tr("settings.endpoint_placeholder"))
+        self.endpoint_edit.setMinimumHeight(38)
+        self.endpoint_edit.setClearButtonEnabled(True)
+        self._placeholder_labels["endpoint_edit"] = (self.endpoint_edit, "placeholder")
+        self.btn_official = make_button(tr("settings.use_official"), "secondary", "globe")
+        self.btn_official.clicked.connect(lambda: self.endpoint_edit.setText(""))
+        self.btn_mirror = make_button(tr("settings.use_mirror"), "secondary", "globe")
+        self.btn_mirror.clicked.connect(lambda: self.endpoint_edit.setText(MIRROR_ENDPOINT))
+        self._field(
+            net, "settings.endpoint",
+            [(self.endpoint_edit, 1), (self.btn_official, 0), (self.btn_mirror, 0)],
+            hint_key="settings.endpoint_hint",
+        )
+
+        self.proxy_edit = QLineEdit()
+        self.proxy_edit.setPlaceholderText(tr("settings.proxy_placeholder"))
+        self.proxy_edit.setMinimumHeight(38)
+        self.proxy_edit.setClearButtonEnabled(True)
+        self._placeholder_labels["proxy_edit"] = (self.proxy_edit, "placeholder")
+        self._field(net, "settings.proxy", [(self.proxy_edit, 1)], hint_key="settings.proxy_hint")
+
+        self.token_edit = QLineEdit()
+        self.token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.token_edit.setPlaceholderText(tr("settings.token_placeholder"))
+        self.token_edit.setMinimumHeight(38)
+        self.token_edit.setClearButtonEnabled(True)
+        self._placeholder_labels["token_edit"] = (self.token_edit, "placeholder")
+        self.token_toggle_btn = make_button(tr("settings.token_show"), "secondary")
+        self.token_toggle_btn.clicked.connect(self._toggle_token_visibility)
+        self._field(
+            net, "settings.token",
+            [(self.token_edit, 1), (self.token_toggle_btn, 0)],
+            hint_key="settings.token_hint",
+        )
+
+        # ---- download ----
+        dl = self._card(self.form_layout, "settings.section_download")
+        self.dir_edit = QLineEdit()
+        self.dir_edit.setMinimumHeight(38)
+        self.dir_edit.setClearButtonEnabled(True)
+        self.browse_btn = make_button(tr("common.browse"), "secondary", "folder")
+        self.browse_btn.clicked.connect(self._browse_dir)
+        self.dir_reset_btn = make_button(tr("settings.dir_reset"), "ghost", "retry")
+        self.dir_reset_btn.clicked.connect(self.dir_edit.clear)
+        dir_box = self._field(
+            dl, "settings.download_dir",
+            [(self.dir_edit, 1), (self.browse_btn, 0), (self.dir_reset_btn, 0)],
+            hint_key="settings.download_dir_hint",
+        )
+        self.dir_current_label = QLabel("")
+        self.dir_current_label.setStyleSheet(f"color: {C.TEXT_FAINT}; font-size: 8.5pt;")
+        dir_box.addWidget(self.dir_current_label)
+
+        self.spin_concurrency = QSpinBox()
+        self.spin_concurrency.setRange(CONCURRENCY_MIN, CONCURRENCY_MAX)
+        self.spin_concurrency.setMinimumHeight(38)
+        self.spin_concurrency.setFixedWidth(120)
+        self._field(
+            dl, "settings.concurrency", [(self.spin_concurrency, 0)],
+            hint_key="settings.concurrency_hint", trailing_stretch=True,
+        )
+
+        self.spin_speed = QSpinBox()
+        self.spin_speed.setRange(0, 10_000_000)
+        self.spin_speed.setSingleStep(256)
+        self.spin_speed.setMinimumHeight(38)
+        self.spin_speed.setFixedWidth(190)
+        self.spin_speed.setSpecialValueText(tr("settings.speed_unlimited"))
+        self._field(
+            dl, "settings.speed_limit", [(self.spin_speed, 0)],
+            hint_key="settings.speed_limit_hint", trailing_stretch=True,
+        )
+
+        # ---- general ----
+        gen = self._card(self.form_layout, "settings.section_general")
+        self.lang_combo = ComboBox()
+        self.lang_combo.setMinimumWidth(190)
+        for code, name in self.ctx.i18n.available_languages():
+            self.lang_combo.addItem(name, code)
+        self.reload_locale_btn = make_button(tr("settings.reload_locale"), "ghost", "retry")
+        self.reload_locale_btn.clicked.connect(self._reload_locale)
+        lang_box = self._field(
+            gen, "settings.language", [(self.lang_combo, 0), (self.reload_locale_btn, 0)],
+            hint_key="settings.language_hint", trailing_stretch=True,
+        )
+        self.lang_current_label = QLabel("")
+        self.lang_current_label.setStyleSheet(f"color: {C.TEXT_FAINT}; font-size: 8.5pt;")
+        lang_box.addWidget(self.lang_current_label)
+
+        # ---- footer ----
+        footer_bar = QWidget()
+        footer_bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        footer = QHBoxLayout(footer_bar)
+        footer.setContentsMargins(0, 6, 0, 6)
+        footer.setSpacing(10)
+        self.reset_btn = make_button(tr("settings.reset"), "secondary", "retry", small=False)
+        self.reset_btn.clicked.connect(self._reset_form)
+        self.save_btn = make_button(tr("settings.save"), "primary", "check", small=False)
+        self.save_btn.clicked.connect(self._save)
+        footer.addWidget(self.reset_btn)
+        footer.addStretch(1)
+        footer.addWidget(self.save_btn)
+        root.addWidget(footer_bar)
+
+    # ------------------------------------------------------------------ state
+    def _browse_dir(self) -> None:
+        start = str(self.ctx.settings.effective_download_dir)
+        chosen = QFileDialog.getExistingDirectory(self, self.ctx.tr("settings.download_dir"), start)
+        if chosen:
+            self.dir_edit.setText(os.path.normpath(chosen))
+
+    def _toggle_token_visibility(self) -> None:
+        self._token_visible = not self._token_visible
+        mode = QLineEdit.EchoMode.Normal if self._token_visible else QLineEdit.EchoMode.Password
+        self.token_edit.setEchoMode(mode)
+        self._refresh_token_button()
+
+    def _refresh_token_button(self) -> None:
+        key = "settings.token_hide" if self._token_visible else "settings.token_show"
+        self.token_toggle_btn.setText(self.ctx.tr(key))
+
+    def _fill(self, s: Settings) -> None:
+        self.endpoint_edit.setText(s.endpoint)
+        self.proxy_edit.setText(s.proxy)
+        self.token_edit.setText(s.hf_token)
+        self.dir_edit.setText(s.download_dir)
+        self.spin_concurrency.setValue(int(s.max_concurrent))
+        self.spin_speed.setValue(int(s.speed_limit_kbps))
+        index = self.lang_combo.findData(s.language)
+        if index >= 0:
+            self.lang_combo.setCurrentIndex(index)
+        self._update_current_labels()
+
+    def _language_name(self, code: str) -> str:
+        for lang_code, name in self.ctx.i18n.available_languages():
+            if lang_code == code:
+                return name
+        return code
+
+    def _update_current_labels(self) -> None:
+        tr = self.ctx.tr
+        s = self.ctx.store.get()
+        self.dir_current_label.setText(tr("settings.current_dir", path=str(s.effective_download_dir)))
+        self.lang_current_label.setText(
+            tr("settings.current_language", lang=self._language_name(self.ctx.i18n.language))
+        )
+
+    def _reset_form(self) -> None:
+        self._fill(Settings())
+
+    def _reload_locale(self) -> None:
+        self.ctx.i18n.reload()
+        self.ctx.toast(self.ctx.tr("settings.locale_reloaded"), "ok")
+
+    def _save(self) -> None:
+        ctx = self.ctx
+        tr = ctx.tr
+        endpoint_text = self.endpoint_edit.text().strip()
+        try:
+            endpoint = normalize_endpoint(endpoint_text) if endpoint_text else ""
+        except ValueError:
+            ctx.toast(tr("settings.invalid_endpoint"), "err")
+            self.endpoint_edit.setFocus()
+            return
+        try:
+            proxy = normalize_proxy(self.proxy_edit.text())
+        except ValueError:
+            ctx.toast(tr("settings.invalid_proxy"), "err")
+            self.proxy_edit.setFocus()
+            return
+        dir_text = self.dir_edit.text().strip()
+        download_dir = ""
+        if dir_text:
+            expanded = Path(os.path.expandvars(os.path.expanduser(dir_text)))
+            if not expanded.is_absolute():
+                ctx.toast(tr("settings.invalid_dir"), "err")
+                self.dir_edit.setFocus()
+                return
+            download_dir = str(expanded)
+        language = str(self.lang_combo.currentData() or ctx.settings.language)
+        new_settings = Settings(
+            endpoint=endpoint,
+            download_dir=download_dir,
+            max_concurrent=int(self.spin_concurrency.value()),
+            speed_limit_kbps=int(self.spin_speed.value()),
+            proxy=proxy,
+            hf_token=normalize_token(self.token_edit.text()),
+            language=language,
+        )
+        try:
+            saved = ctx.store.save(new_settings)
+        except Exception as exc:  # noqa: BLE001 - surfaced to the user
+            ctx.toast(tr("settings.save_failed", detail=str(exc)), "err")
+            return
+        ctx.hub.configure(saved.effective_endpoint, saved.effective_proxy, saved.effective_token)
+        ctx.manager.configure(saved.max_concurrent, saved.speed_limit_kbps)
+        if saved.language != ctx.i18n.language:
+            ctx.i18n.set_language(saved.language)
+        self._fill(saved)
+        self.settingsApplied.emit()
+        ctx.toast(ctx.tr("settings.saved"), "ok")
+
+    # ------------------------------------------------------------- interface
+    def on_show(self) -> None:
+        pass
+
+    def retranslate(self) -> None:
+        tr = self.ctx.tr
+        self.header.title.setText(tr("settings.title"))
+        self.header.subtitle.setText(tr("settings.subtitle"))
+        for key, label in self._labels.items():
+            label.setText(tr(key))
+        default_dir = str(Settings().effective_download_dir)
+        for key, hint in self._hints.items():
+            if key == "settings.download_dir_hint":
+                hint.setText(tr(key, path=default_dir))
+            else:
+                hint.setText(tr(key))
+        self.endpoint_edit.setPlaceholderText(tr("settings.endpoint_placeholder"))
+        self.proxy_edit.setPlaceholderText(tr("settings.proxy_placeholder"))
+        self.token_edit.setPlaceholderText(tr("settings.token_placeholder"))
+        self._refresh_token_button()
+        self.spin_speed.setSpecialValueText(tr("settings.speed_unlimited"))
+        self.btn_official.setText(tr("settings.use_official"))
+        self.btn_mirror.setText(tr("settings.use_mirror"))
+        self.browse_btn.setText(tr("common.browse"))
+        self.dir_reset_btn.setText(tr("settings.dir_reset"))
+        self.reload_locale_btn.setText(tr("settings.reload_locale"))
+        self.reset_btn.setText(tr("settings.reset"))
+        self.save_btn.setText(tr("settings.save"))
+        self._update_current_labels()
