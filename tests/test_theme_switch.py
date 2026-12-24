@@ -4,11 +4,14 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtGui import QPalette  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+try:
+    from PySide6.QtGui import QPalette  # noqa: E402
+    from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from hf_model_manager.ui.theme import C, apply_theme  # noqa: E402
-from hf_model_manager.ui.widgets import ComboBox  # noqa: E402
+    from hf_model_manager.ui.theme import C, apply_theme  # noqa: E402
+    from hf_model_manager.ui.widgets import ComboBox  # noqa: E402
+except ImportError as exc:  # Missing Qt system libraries on a headless host.
+    pytest.skip(f"PySide6 is not usable: {exc}", allow_module_level=True)
 
 
 @pytest.fixture(scope="module")

@@ -104,7 +104,7 @@ uv run python scripts/build.py --debug    # Windows 保留控制台窗口便于�
 
 - Windows：`dist/hf-model-manager-windows-x64.exe`（无控制台窗口，带应用图标，附带版本信息）
 - Linux：`dist/hf-model-manager-linux-x64`
-- macOS：`dist/hf-model-manager-macos-arm64`
+- macOS：`dist/hf-model-manager-macos-x64`
 
 说明：
 
@@ -118,7 +118,7 @@ uv run python scripts/build.py --debug    # Windows 保留控制台窗口便于�
 
 `.github/workflows/build.yml` 在推送 `v*` 标签时触发（也可在 Actions 页面手动触发）：
 
-- 矩阵在 `windows-latest`（windows-x64）、`ubuntu-22.04`（linux-x64）、`macos-14`（macos-arm64）上依次执行 `uv sync --dev` → `uv run pytest -q` → `uv run python scripts/build.py` → `uv run python scripts/package.py`；
+- 矩阵在 `windows-latest`（windows-x64）、`ubuntu-22.04`（linux-x64）、`macos-15-intel`（macos-x64）上依次执行 `uv sync --dev` → `uv run pytest -q` → `uv run python scripts/build.py` → `uv run python scripts/package.py`；Linux 任务会先安装 Qt 运行库（`libegl1`、`libgl1`、`libxkbcommon0` 等）供界面测试使用；
 - 每个平台把可执行文件与 `locale/zh_CN.json`、`locale/en_US.json` 打包为 `dist/hf-model-manager-<platform>-<arch>.zip`（压缩包根目录为程序，`locale/` 为语言文件），作为 artifact 上传；
 - 全部平台构建成功后，`release` 任务汇总三个 zip 发布到该标签对应的 GitHub Release（`softprops/action-gh-release`，自动生成 release notes）。
 
