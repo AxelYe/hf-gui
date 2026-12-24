@@ -9,7 +9,8 @@ from PySide6.QtGui import (
     QColor, QFont, QFontMetrics, QKeySequence, QLinearGradient, QPainter, QShortcut,
 )
 from PySide6.QtWidgets import (
-    QAbstractButton, QHBoxLayout, QLabel, QMainWindow, QSizePolicy, QVBoxLayout, QWidget,
+    QAbstractButton, QApplication, QHBoxLayout, QLabel, QMainWindow, QSizePolicy, QVBoxLayout,
+    QWidget,
 )
 
 from ..core.download import ACTIVE_STATUSES, EVENT_STRUCTURE, EVENT_TICK
@@ -19,7 +20,7 @@ from .pages.browse import BrowsePage
 from .pages.downloads import DownloadsPage
 from .pages.local import LocalPage
 from .pages.settings import SettingsPage
-from .theme import C, qcolor
+from .theme import C, apply_theme, current_theme, qcolor
 from .widgets import FadeStack, ToastHost
 
 NAV_ORDER = ("browse", "downloads", "local", "settings")
@@ -130,7 +131,7 @@ class NavButton(QAbstractButton):
             p.drawRoundedRect(rect, 11, 11)
         if hv > 0.001 and a < 0.999:
             p.setPen(Qt.NoPen)
-            p.setBrush(qcolor("#FFFFFF", 0.055 * hv * (1.0 - a)))
+            p.setBrush(qcolor(C.OVERLAY, 0.055 * hv * (1.0 - a)))
             p.drawRoundedRect(rect, 11, 11)
 
         # left accent indicator
@@ -256,7 +257,7 @@ class Sidebar(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, False)
         grad = QLinearGradient(0, 0, 0, self.height())
-        grad.setColorAt(0.0, QColor("#121722"))
+        grad.setColorAt(0.0, QColor(C.SIDEBAR_TOP))
         grad.setColorAt(1.0, QColor(C.BG_SIDEBAR))
         p.fillRect(self.rect(), grad)
         p.setPen(QColor(C.BORDER))
@@ -376,8 +377,27 @@ class MainWindow(QMainWindow):
         self.retranslate()
 
     def _on_settings_applied(self) -> None:
+        if self.ctx.settings.theme != current_theme():
+            apply_theme(QApplication.instance(), self.ctx.settings.theme)
+            self._recreate_window()
+            return
         self.local_page.on_settings_changed()
         self.browse_page._refresh_local()
+
+    def _recreate_window(self) -> None:
+        """Rebuild the UI so every custom-painted surface picks up the new theme."""
+        old = self
+        geometry = old.geometry()
+        maximized = old.isMaximized()
+        window = MainWindow(old.ctx, old.bridge)
+        window.setGeometry(geometry)
+        if maximized:
+            window.showMaximized()
+        else:
+            window.show()
+        window.navigate("settings", animate=False)
+        old.hide()
+        old.deleteLater()
 
     # ------------------------------------------------------------ retranslate
     def retranslate(self) -> None:

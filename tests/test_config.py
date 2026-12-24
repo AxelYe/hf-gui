@@ -9,13 +9,17 @@ from huggingface_hub import constants as hf_constants
 from hf_model_manager.config import (
     CONCURRENCY_MAX,
     DEFAULT_ENDPOINT,
+    DEFAULT_THEME,
     MIRROR_ENDPOINT,
     OFFICIAL_ENDPOINT,
     Settings,
     SettingsStore,
+    THEMES,
+    build_proxy,
     normalize_endpoint,
     normalize_proxy,
     normalize_token,
+    split_proxy,
 )
 
 
@@ -28,6 +32,7 @@ def test_defaults_match_spec():
     assert s.hf_token == ""
     assert s.effective_token == ""
     assert s.language == "zh_CN"
+    assert s.theme == DEFAULT_THEME == "dark"
     assert s.uses_default_download_dir
     assert s.effective_download_dir == Path(hf_constants.HF_HUB_CACHE)
 
@@ -73,6 +78,28 @@ def test_normalize_token():
     assert Settings(hf_token=" Bearer hf_x ").effective_token == "hf_x"
 
 
+def test_split_and_build_proxy_roundtrip():
+    assert split_proxy("") == ("http", "", "")
+    assert split_proxy("not a proxy") == ("http", "", "")
+    assert split_proxy("http://127.0.0.1:7890") == ("http", "127.0.0.1", "7890")
+    assert split_proxy("socks5h://user:pass@proxy.local:1080") == ("socks5h", "user:pass@proxy.local", "1080")
+    assert split_proxy("socks5://[::1]:1080") == ("socks5", "[::1]", "1080")
+
+    assert build_proxy("http", "", "") == ""
+    assert build_proxy("HTTP", " 127.0.0.1 ", " 7890 ") == "http://127.0.0.1:7890"
+    assert build_proxy("socks5", "::1", "1080") == "socks5://[::1]:1080"
+    assert build_proxy("socks5h", "user:pass@proxy.local", "1080") == "socks5h://user:pass@proxy.local:1080"
+    for scheme, host, port in (("http", "", "7890"), ("http", "127.0.0.1", ""),
+                               ("http", "127.0.0.1", "70000"), ("ftp", "127.0.0.1", "21"),
+                               ("http", "127.0.0.1", "abc")):
+        with pytest.raises(ValueError):
+            build_proxy(scheme, host, port)
+
+    for value in ("http://127.0.0.1:7890", "socks5://[::1]:1080", "socks4a://u:p@host:1080"):
+        scheme, host, port = split_proxy(value)
+        assert build_proxy(scheme, host, port) == value
+
+
 def test_effective_values_are_tolerant():
     s = Settings(proxy="ftp://bad", endpoint="ftp://bad")
     assert s.effective_proxy == ""
@@ -95,6 +122,7 @@ def test_sanitized_clamps_and_filters():
         proxy=" 127.0.0.1:7890 ",
         hf_token=" Bearer hf_x ",
         language="fr_FR",
+        theme="neon",
     ).sanitized()
     assert s.endpoint == "https://example.com"
     assert s.download_dir == ""
@@ -103,6 +131,9 @@ def test_sanitized_clamps_and_filters():
     assert s.proxy == "127.0.0.1:7890"
     assert s.hf_token == "hf_x"
     assert s.language == "zh_CN"
+    assert s.theme == DEFAULT_THEME
+    assert THEMES == ("dark", "light")
+    assert Settings(theme="light").sanitized().theme == "light"
     assert Settings(max_concurrent=0, speed_limit_kbps="abc").sanitized().max_concurrent == 1
     assert Settings(max_concurrent="4", speed_limit_kbps="512").sanitized().speed_limit_kbps == 512
 
@@ -121,6 +152,7 @@ def test_store_roundtrip_and_atomic_write(tmp_path):
             proxy="http://127.0.0.1:7890",
             hf_token="hf_roundtrip",
             language="en_US",
+            theme="light",
         )
     )
     assert saved.language == "en_US"
@@ -129,6 +161,7 @@ def test_store_roundtrip_and_atomic_write(tmp_path):
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["max_concurrent"] == 3
     assert data["language"] == "en_US"
+    assert data["theme"] == "light"
     assert data["hf_token"] == "hf_roundtrip"
 
     reloaded = SettingsStore(path).get()

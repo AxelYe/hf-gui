@@ -97,11 +97,16 @@ class Translator(QObject):
 
     def _read_language(self, lang: str) -> dict[str, str]:
         data = self._read_file(locale_dir() / f"{lang}.json")
-        if not data:
+        source = bundled_locale_dir()
+        bundled = self._read_file(source / f"{lang}.json") if source else {}
+        if data:
+            # Older external files may miss keys added in a newer release:
+            # fill the gaps from the built-in copy while keeping user edits.
+            for key, value in bundled.items():
+                data.setdefault(key, value)
+        else:
             # Built-in copy (e.g. the external file was removed or is broken)
-            source = bundled_locale_dir()
-            if source:
-                data = self._read_file(source / f"{lang}.json")
+            data = bundled
         return data
 
     def load(self, language: str) -> None:

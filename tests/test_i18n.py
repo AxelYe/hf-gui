@@ -97,3 +97,15 @@ def test_translator_bundled_fallback_when_files_missing(tmp_path, monkeypatch):
     t = Translator("zh_CN")
     assert t.tr("app.title") != "app.title"
     assert t.tr("this.key.does.not.exist") == "this.key.does.not.exist"
+
+
+def test_translator_fills_keys_missing_from_old_external_file(tmp_path, monkeypatch):
+    (tmp_path / "zh_CN.json").write_text(json.dumps({"app.title": "我的标题"}), encoding="utf-8")
+    (tmp_path / "en_US.json").write_text(json.dumps({}), encoding="utf-8")
+    monkeypatch.setattr(i18n_module, "locale_dir", lambda: tmp_path)
+    t = Translator("zh_CN")
+    # User edits win, missing keys come from the built-in copy of the same language.
+    assert t.tr("app.title") == "我的标题"
+    assert t.tr("nav.settings") != "nav.settings"
+    # The external file itself is not rewritten.
+    assert json.loads((tmp_path / "zh_CN.json").read_text(encoding="utf-8")) == {"app.title": "我的标题"}

@@ -2,14 +2,14 @@
 
 现代风格的 Hugging Face 模型下载管理桌面应用：浏览/搜索模型、查看详情、断点续传下载、管理本地模型，并支持 Nuitka 单文件分发。
 
-界面基于 PySide6 自绘（无外部图片资源），深色现代主题，包含淡入、悬停高亮、进度动画、Toast 提示与弹出层详情。
+界面基于 PySide6 自绘（无外部图片资源），内置暗色与亮色现代主题（可在设置中切换），包含淡入、悬停高亮、进度动画、Toast 提示与弹出层详情。
 
 ## 功能
 
 - **模型浏览**：调用 Hugging Face `/api/models` 的全部搜索字段——关键词 `search`、作者 `author`、任务 `pipeline_tag`、库 `library`、语言 `language`、标签 `filter`、参数量 `num_parameters`、训练数据集 `trained_dataset`、应用 `apps`、`gated`、`inference`、排序 `sort/direction`；卡片网格展示作者、点赞、下载量、更新时间、标签与 GGUF 标记；点击卡片弹出详情层（模型卡摘要、文件列表及大小、GGUF 文件元数据）；本地下载目录命中的模型标记「已下载」，正在下载的标记「下载中」。
 - **下载管理**：查看所有下载任务、实时进度条、速度、ETA、当前文件与文件计数；支持暂停 / 继续 / 取消 / 重试 / 删除 / 清除已完成；断点续传；并发上限与限速在设置中调整后即时生效。
 - **本地模型管理**：扫描下载目录中的模型，展示大小、完成时间、文件完整性（缺失 / 大小不符标记）、GGUF 量化类型与参数量；可打开目录、复制路径、查看详情、删除模型。
-- **程序设置**：HF 镜像地址（默认 `https://hf-mirror.com`，留空使用官方 `https://huggingface.co`）、模型下载目录（默认 HF 默认缓存目录 `HF_HUB_CACHE`）、并发下载数量（默认 1，范围 1–8）、下载速度限制（默认不限，KB/s）、代理（HTTP/HTTPS 与 SOCKS：`socks5://`、`socks5h://`、`socks4://`、`socks4a://`，支持 `user:pass@host:port`）、Hugging Face Token（密文输入，可切换显示；用于 Hub API 与下载请求的 `Authorization: Bearer` 鉴权，留空时回退到环境变量 `HF_TOKEN` 或 HF CLI 已登录 token）、显示语言（简体中文 / English）。设置保存到程序同目录的 `settings.json`。
+- **设置**：HF 镜像地址（默认 `https://hf-mirror.com`，留空使用官方 `https://huggingface.co`）、模型下载目录（默认 HF 默认缓存目录 `HF_HUB_CACHE`）、并发下载数量（默认 1，范围 1–8）、下载速度限制（默认不限，KB/s）、代理（协议、IP 地址、端口三项分开填写；支持 HTTP/HTTPS 与 SOCKS：`socks5`、`socks5h`、`socks4`、`socks4a`，IP 栏可填 `user:pass@host`）、HF Token（密文输入，可切换显示；用于 Hub API 与下载请求的 `Authorization: Bearer` 鉴权，留空时回退到环境变量 `HF_TOKEN` 或 HF CLI 已登录 token）、主题（暗色 / 亮色）、显示语言（简体中文 / English）。设置保存到程序同目录的 `settings.json`。
 - **多语言**：语言文件位于程序同目录 `locale/`（`zh_CN.json`、`en_US.json`），首次运行从内置资源复制；切换语言即时刷新界面，支持手动重新加载语言文件。
 - **GGUF 小工具**：纯 Python 解析 GGUF 文件头（无需 gguf 包），读取架构、量化类型（文件级 `general.file_type` 或由张量类型推断）、参数量（`general.size_label` 或按张量维度累加）、上下文长度等；远程文件通过 HTTP Range 只拉取文件头（先 256 KB，必要时 8 MB）；本地文件带缓存。
 
@@ -34,7 +34,7 @@ uv run python -m hf_model_manager
 
 - 浏览页按 `Ctrl+1`，下载页 `Ctrl+2`，本地模型 `Ctrl+3`，设置 `Ctrl+4`。
 - 浏览页筛选面板包含 API 支持的所有检索字段；顶部快捷筛选为 全部 / GGUF / transformers / safetensors。
-- 设置页修改镜像、代理、Token、并发、限速、语言后点「保存」立即生效；修改下载目录后本地模型页会自动刷新。
+- 设置页修改镜像、代理、HF Token、并发、限速、主题、语言后点「保存」立即生效（切换主题会重建窗口并保留当前位置与窗口大小）；修改下载目录后本地模型页会自动刷新。
 - 语言文件可直接编辑后点设置页「重新加载语言文件」。
 
 ## 架构设计
@@ -58,7 +58,7 @@ src/hf_model_manager/
     main_window.py  侧边栏导航、页面栈、事件桥接、快捷键
     context.py      共享应用上下文与系统文件管理器/浏览器打开
   resources/locale/ 内置语言资源
-tests/              75 项 pytest 测试（config / gguf / local_models / hub / download / i18n）
+tests/              84 项 pytest 测试（config / gguf / local_models / hub / download / i18n / UI 主题切换）
 scripts/build.py    Nuitka 单文件构建脚本
 scripts/ui_preview.py 离屏界面截图脚本
 main.py             Nuitka 与命令行入口
@@ -88,7 +88,7 @@ main.py             Nuitka 与命令行入口
 uv run pytest -q
 ```
 
-共 80 项测试，使用本地 `ThreadingHTTPServer` 模拟文件服务器与 Hub，不依赖外网。
+共 84 项测试，使用本地 `ThreadingHTTPServer` 模拟文件服务器与 Hub，不依赖外网；UI 测试在 offscreen 平台下运行。
 
 ## 构建单文件
 
@@ -116,7 +116,25 @@ uv run python scripts/build.py --debug    # Windows 保留控制台窗口便于�
 
 ### CI 多平台矩阵
 
-`.github/workflows/build.yml` 在 `windows-latest`、`ubuntu-22.04`、`macos-14` 上执行 `uv sync --dev` → `uv run pytest -q` → `uv run python scripts/build.py`，上传三平台产物；推送 `v*` 标签时自动附加到 GitHub Release。
+`.github/workflows/build.yml` 在推送 `v*` 标签时触发（也可在 Actions 页面手动触发）：
+
+- 矩阵在 `windows-latest`（windows-x64）、`ubuntu-22.04`（linux-x64）、`macos-14`（macos-arm64）上依次执行 `uv sync --dev` → `uv run pytest -q` → `uv run python scripts/build.py` → `uv run python scripts/package.py`；
+- 每个平台把可执行文件与 `locale/zh_CN.json`、`locale/en_US.json` 打包为 `dist/hf-model-manager-<platform>-<arch>.zip`（压缩包根目录为程序，`locale/` 为语言文件），作为 artifact 上传；
+- 全部平台构建成功后，`release` 任务汇总三个 zip 发布到该标签对应的 GitHub Release（`softprops/action-gh-release`，自动生成 release notes）。
+
+本地打包单个平台可运行：
+
+```bash
+uv run python scripts/build.py
+uv run python scripts/package.py
+```
+
+发布示例：
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
 
 ## 已知限制
 

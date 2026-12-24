@@ -41,7 +41,6 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationDisplayName(APP_NAME)
     app.setOrganizationName(APP_NAME)
     app.setWindowIcon(icons.app_icon())
-    apply_theme(app)
     configure_pool(16)
     try:
         ensure_locale_files()
@@ -51,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     store = SettingsStore()
     settings = store.get()
     i18n.load(settings.language)
+    apply_theme(app, settings.theme)
 
     hub = HubService(settings.effective_endpoint, settings.effective_proxy, settings.effective_token)
     bridge = ManagerBridge()

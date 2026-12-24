@@ -11,7 +11,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QScrollArea
 
 from hf_model_manager.config import Settings, SettingsStore
 from hf_model_manager.core.download import FileSnapshot, TaskSnapshot
@@ -181,7 +181,8 @@ class FakeManager:
 
 
 app = QApplication(sys.argv)
-apply_theme(app)
+theme = os.environ.get("HF_PREVIEW_THEME", "dark")
+apply_theme(app, theme)
 configure_pool(16)
 ensure_locale_files()
 
@@ -193,7 +194,7 @@ seed_local(download_root)
 store = SettingsStore(tmp / "settings.json")
 settings = store.save(Settings(
     language=language, endpoint="https://hf-mirror.com", download_dir=str(download_root),
-    proxy="", max_concurrent=2, speed_limit_kbps=0,
+    proxy="", max_concurrent=2, speed_limit_kbps=0, theme=theme,
 ))
 i18n.load(language)
 hub = HubService(settings.effective_endpoint, settings.effective_proxy)
@@ -215,7 +216,7 @@ def pump(seconds: float) -> None:
 
 def shot(name: str) -> None:
     pump(0.35)
-    path = OUT / f"{language}_{name}.png"
+    path = OUT / f"{theme}_{language}_{name}.png"
     win.grab().save(str(path))
     print("saved", path)
 
@@ -224,7 +225,7 @@ def shot_dialog(name: str) -> bool:
     pump(0.4)
     for w in QApplication.topLevelWidgets():
         if w is not win and w.isVisible() and w.width() > 100:
-            path = OUT / f"{language}_{name}.png"
+            path = OUT / f"{theme}_{language}_{name}.png"
             w.grab().save(str(path))
             print("saved", path)
             w.close()
@@ -260,6 +261,11 @@ def run() -> None:
         win.navigate("settings")
         pump(0.5)
         shot("settings")
+        scroll = win.settings_page.findChild(QScrollArea)
+        if scroll is not None:
+            scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+            pump(0.3)
+            shot("settings_bottom")
         win.navigate("browse")
         pump(0.3)
         win.browse_page.filter_btn.setChecked(True)

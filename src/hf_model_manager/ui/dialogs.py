@@ -15,7 +15,7 @@ from . import icons
 from .async_utils import run_async
 from .context import AppContext, open_local_path, open_url
 from .fmt import format_count, format_date
-from .theme import C, mix
+from .theme import C, mix, rgba
 from .widgets import (Avatar, CheckBox, ElidedLabel, IconButton, Pill, Spinner,
                       SurfaceCard, ToggleSwitch, restyle)
 
@@ -116,10 +116,10 @@ class TabButton(QPushButton):
 
     def _apply(self, active: bool) -> None:
         self.setStyleSheet(
-            f"QPushButton {{ background: {'rgba(109, 139, 255, 0.16)' if active else 'transparent'};"
+            f"QPushButton {{ background: {rgba(C.ACCENT, 0.16) if active else 'transparent'};"
             f" color: {C.ACCENT if active else C.TEXT_MUTED}; font-weight: {600 if active else 500};"
             f" border: none; border-radius: 9px; padding: 7px 16px; }}"
-            f"QPushButton:hover {{ color: {C.TEXT}; background: rgba(109, 139, 255, 0.10); }}"
+            f"QPushButton:hover {{ color: {C.TEXT}; background: {rgba(C.ACCENT, 0.10)}; }}"
         )
 
     def setActive(self, active: bool) -> None:

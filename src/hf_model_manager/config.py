@@ -20,6 +20,8 @@ CONCURRENCY_MAX = 8
 #: Parallel file connections used inside one model download (snapshot_download's default).
 FILE_WORKERS = 8
 SUPPORTED_LANGUAGES = ("zh_CN", "en_US")
+THEMES = ("dark", "light")
+DEFAULT_THEME = "dark"
 #: Proxy URL schemes accepted by `normalize_proxy` (HTTP(S) and SOCKS via PySocks).
 PROXY_SCHEMES = ("http", "https", "socks5", "socks5h", "socks4", "socks4a")
 
@@ -46,6 +48,8 @@ def normalize_proxy(value: str) -> str:
     value = (value or "").strip()
     if not value:
         return ""
+    if any(ch.isspace() for ch in value):
+        raise ValueError(f"Invalid proxy address: {value}")
     if "://" not in value:
         value = "http://" + value
     parsed = urlparse(value)
@@ -68,6 +72,52 @@ def normalize_token(value: str) -> str:
     return value
 
 
+def split_proxy(value: str) -> tuple[str, str, str]:
+    """Split a proxy URL into ``(scheme, host, port)`` for the settings form.
+
+    Credentials and IPv6 literals are kept inside the host part so that
+    ``build_proxy`` can round-trip them unchanged.
+    """
+    value = (value or "").strip()
+    if not value:
+        return "http", "", ""
+    try:
+        normalized = normalize_proxy(value)
+    except ValueError:
+        return "http", "", ""
+    parsed = urlparse(normalized)
+    scheme = parsed.scheme if parsed.scheme in PROXY_SCHEMES else "http"
+    raw_host = parsed.hostname or ""
+    if parsed.username is not None:
+        userinfo = normalized.split("://", 1)[1].rsplit("@", 1)[0]
+        host = f"{userinfo}@{raw_host}"
+    else:
+        host = raw_host
+    literal = host.rsplit("@", 1)[-1]
+    if ":" in literal and not literal.startswith("["):
+        prefix, sep, address = host.rpartition("@")
+        host = f"{prefix}{sep}[{address}]" if sep else f"[{address}]"
+    return scheme, host, str(parsed.port or "")
+
+
+def build_proxy(scheme: str, host: str, port: str) -> str:
+    """Build and validate a proxy URL from the three settings fields."""
+    scheme = (scheme or "http").strip().lower()
+    host = (host or "").strip()
+    port = (port or "").strip()
+    if not host and not port:
+        return ""
+    if not host or not port:
+        raise ValueError("Proxy host and port are both required")
+    if scheme not in PROXY_SCHEMES:
+        raise ValueError(f"Unsupported proxy scheme: {scheme}")
+    literal = host.rsplit("@", 1)[-1]
+    if ":" in literal and not literal.startswith("["):
+        prefix, sep, address = host.rpartition("@")
+        host = f"{prefix}{sep}[{address}]" if sep else f"[{address}]"
+    return normalize_proxy(f"{scheme}://{host}:{port}")
+
+
 def _hf_default_download_dir() -> str:
     return str(hf_constants.HF_HUB_CACHE)
 
@@ -81,6 +131,7 @@ class Settings:
     proxy: str = ""
     hf_token: str = ""
     language: str = "zh_CN"
+    theme: str = DEFAULT_THEME
 
     # ---- derived values -------------------------------------------------
     @property
@@ -125,6 +176,7 @@ class Settings:
             speed = 0
         speed = max(0, speed)
         language = self.language if self.language in SUPPORTED_LANGUAGES else "zh_CN"
+        theme = self.theme if self.theme in THEMES else DEFAULT_THEME
         return Settings(
             endpoint=(self.endpoint or "").strip(),
             download_dir=(self.download_dir or "").strip(),
@@ -133,6 +185,7 @@ class Settings:
             proxy=(self.proxy or "").strip(),
             hf_token=normalize_token(self.hf_token),
             language=language,
+            theme=theme,
         )
 
 

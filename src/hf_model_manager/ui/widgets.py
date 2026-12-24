@@ -7,10 +7,10 @@ import time
 from PySide6.QtCore import (Property, QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation,
                             QRect, QRectF, QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient,
-                           QPainter, QPainterPath, QPen, QPolygonF)
+                           QPainter, QPainterPath, QPalette, QPen, QPolygonF, QRegion)
 from PySide6.QtWidgets import (QAbstractButton, QComboBox, QFrame, QGraphicsOpacityEffect,
-                               QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy,
-                               QVBoxLayout, QWidget, QWidgetItem)
+                               QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QSpinBox,
+                               QStyle, QStyleOptionSpinBox, QVBoxLayout, QWidget, QWidgetItem)
 
 from . import icons
 from .theme import C, PILL_KINDS, mix, qcolor
@@ -65,10 +65,10 @@ class IconButton(QPushButton):
     """Square flat button with a painted vector icon."""
 
     def __init__(self, icon_name: str, tooltip: str = "", size: int = 34,
-                 icon_size: int = 18, color: str = C.TEXT_MUTED, parent: QWidget | None = None):
+                 icon_size: int = 18, color: str | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self._icon_name = icon_name
-        self._icon_color = color
+        self._icon_color = color or C.TEXT_MUTED
         self._icon_size = icon_size
         self.setFlat(True)
         self.setProperty("flat", True)
@@ -102,16 +102,16 @@ class SurfaceCard(QFrame):
     clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None, radius: float = 14.0,
-                 hoverable: bool = False, clickable: bool = False, base: str = C.SURFACE,
-                 border: str = C.BORDER, accent: str = C.ACCENT):
+                 hoverable: bool = False, clickable: bool = False, base: str | None = None,
+                 border: str | None = None, accent: str | None = None):
         super().__init__(parent)
         self._radius = radius
         self._hoverable = hoverable
         self._clickable = clickable
         self._hover = 0.0
-        self._base = QColor(base)
-        self._border = QColor(border)
-        self._accent = QColor(accent)
+        self._base = QColor(base or C.SURFACE)
+        self._border = QColor(border or C.BORDER)
+        self._accent = QColor(accent or C.ACCENT)
         self._pressed = False
         self.setAttribute(Qt.WA_Hover, True)
         self.setMouseTracking(True)
@@ -187,11 +187,11 @@ class SurfaceCard(QFrame):
 class Spinner(QWidget):
     """Rotating arc used for busy indicators."""
 
-    def __init__(self, size: int = 20, color: str = C.ACCENT, width: float = 2.2,
+    def __init__(self, size: int = 20, color: str | None = None, width: float = 2.2,
                  parent: QWidget | None = None):
         super().__init__(parent)
         self._size = size
-        self._color = QColor(color)
+        self._color = QColor(color or C.ACCENT)
         self._width = width
         self._angle = 0
         self._timer = QTimer(self)
@@ -411,12 +411,12 @@ class FlowLayout(QLayout):
 class ElidedLabel(QWidget):
     """Single-line label that elides its text to fit the available width."""
 
-    def __init__(self, text: str = "", color: str = C.TEXT, size: int = 10,
+    def __init__(self, text: str = "", color: str | None = None, size: int = 10,
                  weight: int = 400, parent: QWidget | None = None, mode=Qt.ElideRight,
                  min_width: int = 0):
         super().__init__(parent)
         self._text = text
-        self._color = QColor(color)
+        self._color = QColor(color or C.TEXT)
         self._mode = mode
         self._min_width = min_width
         self._font = QFont(self.font())
@@ -467,13 +467,13 @@ class ElidedLabel(QWidget):
 class CheckBox(QAbstractButton):
     """Custom-painted checkbox that works without image assets."""
 
-    def __init__(self, text: str = "", parent: QWidget | None = None, color: str = C.TEXT):
+    def __init__(self, text: str = "", parent: QWidget | None = None, color: str | None = None):
         super().__init__(parent)
         self.setText(text)
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
-        self._color = QColor(color)
+        self._color = QColor(color or C.TEXT)
         self._hover = 0.0
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
 
@@ -671,9 +671,10 @@ class SkeletonCard(QWidget):
 class StatCard(SurfaceCard):
     """Compact metric summary card."""
 
-    def __init__(self, title: str, value: str, icon_name: str, accent: str = C.ACCENT,
+    def __init__(self, title: str, value: str, icon_name: str, accent: str | None = None,
                  parent: QWidget | None = None):
         super().__init__(parent, radius=14, hoverable=True)
+        accent = accent or C.ACCENT
         self._accent_hex = accent
         self.setMinimumHeight(86)
         lay = QHBoxLayout(self)
@@ -823,7 +824,7 @@ class ConfirmDialog(QWidget):
         super().__init__(parent)
         self.setGeometry(parent.rect())
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setStyleSheet("ConfirmDialog { background: rgba(5, 7, 11, 170); }")
+        self.setStyleSheet(f"ConfirmDialog {{ background: {C.BACKDROP}; }}")
         self._overlay_effect = QGraphicsOpacityEffect(self)
         self._overlay_effect.setOpacity(0.0)
         self.setGraphicsEffect(self._overlay_effect)
@@ -959,6 +960,89 @@ class FadeStack(QWidget):
         return self._pages.get(index)
 
 
+class SpinBox(QSpinBox):
+    """Spin box whose increment/decrement arrows are painted by Qt itself.
+
+    Stylesheet triangles (``border-left: ... transparent``) are a web trick that
+    Qt does not implement, which left the arrow buttons blank. Painting the
+    glyphs keeps them crisp in every theme and shows hover/limit states.
+    """
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._hover_button = 0
+        self.setMouseTracking(True)
+
+    def _button_rect(self, sub: QStyle.SubControl) -> QRect:
+        opt = QStyleOptionSpinBox()
+        self.initStyleOption(opt)
+        if opt.subControls == QStyle.SubControl.SC_None:
+            opt.subControls = QStyle.SubControl.SC_SpinBoxUp | QStyle.SubControl.SC_SpinBoxDown
+        return self.style().subControlRect(QStyle.ComplexControl.CC_SpinBox, opt, sub, self)
+
+    def _button_at(self, pos: QPoint) -> int:
+        if not self.isEnabled():
+            return 0
+        if self._button_rect(QStyle.SubControl.SC_SpinBoxUp).contains(pos):
+            return 1
+        if self._button_rect(QStyle.SubControl.SC_SpinBoxDown).contains(pos):
+            return 2
+        return 0
+
+    def mouseMoveEvent(self, event) -> None:  # type: ignore[override]
+        hover = self._button_at(event.position().toPoint())
+        if hover != self._hover_button:
+            self._hover_button = hover
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:  # type: ignore[override]
+        if self._hover_button:
+            self._hover_button = 0
+            self.update()
+        super().leaveEvent(event)
+
+    def _arrow_enabled(self, up: bool) -> bool:
+        if not self.isEnabled():
+            return False
+        if up:
+            return self.value() < self.maximum()
+        return self.value() > self.minimum()
+
+    def paintEvent(self, event) -> None:  # type: ignore[override]
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        for index, up, sub in (
+            (1, True, QStyle.SubControl.SC_SpinBoxUp),
+            (2, False, QStyle.SubControl.SC_SpinBoxDown),
+        ):
+            rect = self._button_rect(sub)
+            if rect.width() <= 4 or rect.height() <= 4:
+                continue
+            if not self._arrow_enabled(up):
+                color = QColor(C.TEXT_FAINT)
+            elif self._hover_button == index:
+                color = QColor(C.ACCENT)
+            else:
+                color = QColor(C.TEXT_MUTED)
+            cx = rect.center().x() + 0.5
+            cy = rect.center().y() + 0.5
+            tip = 2.4
+            path = QPainterPath()
+            if up:
+                path.moveTo(cx - 4.2, cy + tip)
+                path.lineTo(cx, cy - tip)
+                path.lineTo(cx + 4.2, cy + tip)
+            else:
+                path.moveTo(cx - 4.2, cy - tip)
+                path.lineTo(cx, cy + tip)
+                path.lineTo(cx + 4.2, cy - tip)
+            path.closeSubpath()
+            painter.fillPath(path, color)
+        painter.end()
+
+
 class ComboBox(QComboBox):
     """QComboBox with a painted chevron overlay (no image assets needed)."""
 
@@ -971,6 +1055,7 @@ class ComboBox(QComboBox):
         self._chevron.setFixedSize(18, 18)
         self.setMinimumHeight(36)
         self.setCursor(Qt.PointingHandCursor)
+        self._popup_container: QWidget | None = None
         self.currentTextChanged.connect(lambda _t: self._place_chevron())
 
     def _place_chevron(self) -> None:
@@ -984,3 +1069,45 @@ class ComboBox(QComboBox):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._place_chevron()
+
+    POPUP_RADIUS = 8
+
+    def _round_popup(self, container: QWidget) -> None:
+        """Clip the native popup window to the rounded shape of its list view."""
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(container.rect()), self.POPUP_RADIUS, self.POPUP_RADIUS)
+        container.setMask(QRegion(path.toFillPolygon().toPolygon()))
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self._popup_container and event.type() == QEvent.Resize:
+            self._round_popup(watched)
+        return super().eventFilter(watched, event)
+
+    def showPopup(self) -> None:
+        # The popup is a native top-level window. After a runtime theme switch
+        # its palette can stay all-black, so give it the active theme
+        # explicitly before it is shown.
+        palette = QPalette()
+        palette.setColor(QPalette.Window, QColor(C.SURFACE_2))
+        palette.setColor(QPalette.Base, QColor(C.SURFACE_2))
+        palette.setColor(QPalette.AlternateBase, QColor(C.SURFACE_3))
+        palette.setColor(QPalette.Text, QColor(C.TEXT))
+        palette.setColor(QPalette.WindowText, QColor(C.TEXT))
+        palette.setColor(QPalette.Highlight, QColor(C.SURFACE_3))
+        palette.setColor(QPalette.HighlightedText, QColor(C.TEXT))
+        palette.setColor(QPalette.Button, QColor(C.SURFACE_2))
+        palette.setColor(QPalette.ButtonText, QColor(C.TEXT))
+        palette.setColor(QPalette.PlaceholderText, QColor(C.TEXT_FAINT))
+        view = self.view()
+        view.setPalette(palette)
+        view.viewport().setPalette(palette)
+        view.viewport().setAutoFillBackground(True)
+        self.setPalette(palette)
+        super().showPopup()
+        container = view.window()
+        if container is not self and container is not self.window():
+            container.setPalette(palette)
+            container.setAutoFillBackground(True)
+            self._popup_container = container
+            container.installEventFilter(self)
+            self._round_popup(container)

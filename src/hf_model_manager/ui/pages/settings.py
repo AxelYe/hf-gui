@@ -5,19 +5,20 @@ import os
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QSpinBox, QVBoxLayout,
+    QFileDialog, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QVBoxLayout,
     QWidget,
 )
 
 from ...config import (
-    CONCURRENCY_MAX, CONCURRENCY_MIN, MIRROR_ENDPOINT, OFFICIAL_ENDPOINT, Settings,
-    normalize_endpoint, normalize_proxy, normalize_token,
+    CONCURRENCY_MAX, CONCURRENCY_MIN, MIRROR_ENDPOINT, OFFICIAL_ENDPOINT, PROXY_SCHEMES, Settings,
+    build_proxy, normalize_endpoint, normalize_token, split_proxy,
 )
 from ..context import AppContext
 from ..fmt import format_bytes
 from ..theme import C
-from ..widgets import ComboBox, SurfaceCard
+from ..widgets import ComboBox, SpinBox, SurfaceCard
 from .common import PageHeader, ScrollColumn, make_button
 
 
@@ -72,6 +73,55 @@ class SettingsPage(QWidget):
         lay.addLayout(box)
         return box
 
+    def _build_proxy_field(self, lay: QVBoxLayout) -> None:
+        """Proxy editor split into protocol / IP address / port columns."""
+        tr = self.ctx.tr
+        box = QVBoxLayout()
+        box.setSpacing(6)
+        label = QLabel(tr("settings.proxy"))
+        label.setStyleSheet(f"color: {C.TEXT}; font-size: 10pt; font-weight: 600;")
+        self._labels["settings.proxy"] = label
+        box.addWidget(label)
+
+        row = QHBoxLayout()
+        row.setSpacing(10)
+
+        def column(key: str, widget: QWidget, stretch: int) -> None:
+            col = QVBoxLayout()
+            col.setSpacing(4)
+            sub = QLabel(tr(key))
+            sub.setStyleSheet(f"color: {C.TEXT_MUTED}; font-size: 8.5pt; font-weight: 600;")
+            self._labels[key] = sub
+            col.addWidget(sub)
+            col.addWidget(widget)
+            row.addLayout(col, stretch)
+
+        self.proxy_proto = ComboBox()
+        self.proxy_proto.setMinimumHeight(38)
+        self.proxy_proto.setFixedWidth(132)
+        for scheme in PROXY_SCHEMES:
+            self.proxy_proto.addItem(scheme, scheme)
+        column("settings.proxy_protocol", self.proxy_proto, 0)
+
+        self.proxy_host = QLineEdit()
+        self.proxy_host.setMinimumHeight(38)
+        self.proxy_host.setClearButtonEnabled(True)
+        column("settings.proxy_host", self.proxy_host, 1)
+
+        self.proxy_port = QLineEdit()
+        self.proxy_port.setMinimumHeight(38)
+        self.proxy_port.setFixedWidth(96)
+        self.proxy_port.setValidator(QIntValidator(1, 65535, self))
+        column("settings.proxy_port", self.proxy_port, 0)
+
+        box.addLayout(row)
+        hint = QLabel(tr("settings.proxy_hint"))
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color: {C.TEXT_MUTED}; font-size: 8.5pt;")
+        self._hints["settings.proxy_hint"] = hint
+        box.addWidget(hint)
+        lay.addLayout(box)
+
     def _build(self) -> None:
         tr = self.ctx.tr
         root = QVBoxLayout(self)
@@ -110,12 +160,7 @@ class SettingsPage(QWidget):
             hint_key="settings.endpoint_hint",
         )
 
-        self.proxy_edit = QLineEdit()
-        self.proxy_edit.setPlaceholderText(tr("settings.proxy_placeholder"))
-        self.proxy_edit.setMinimumHeight(38)
-        self.proxy_edit.setClearButtonEnabled(True)
-        self._placeholder_labels["proxy_edit"] = (self.proxy_edit, "placeholder")
-        self._field(net, "settings.proxy", [(self.proxy_edit, 1)], hint_key="settings.proxy_hint")
+        self._build_proxy_field(net)
 
         self.token_edit = QLineEdit()
         self.token_edit.setEchoMode(QLineEdit.EchoMode.Password)
@@ -149,7 +194,7 @@ class SettingsPage(QWidget):
         self.dir_current_label.setStyleSheet(f"color: {C.TEXT_FAINT}; font-size: 8.5pt;")
         dir_box.addWidget(self.dir_current_label)
 
-        self.spin_concurrency = QSpinBox()
+        self.spin_concurrency = SpinBox()
         self.spin_concurrency.setRange(CONCURRENCY_MIN, CONCURRENCY_MAX)
         self.spin_concurrency.setMinimumHeight(38)
         self.spin_concurrency.setFixedWidth(120)
@@ -158,7 +203,7 @@ class SettingsPage(QWidget):
             hint_key="settings.concurrency_hint", trailing_stretch=True,
         )
 
-        self.spin_speed = QSpinBox()
+        self.spin_speed = SpinBox()
         self.spin_speed.setRange(0, 10_000_000)
         self.spin_speed.setSingleStep(256)
         self.spin_speed.setMinimumHeight(38)
@@ -171,6 +216,14 @@ class SettingsPage(QWidget):
 
         # ---- general ----
         gen = self._card(self.form_layout, "settings.section_general")
+        self.theme_combo = ComboBox()
+        self.theme_combo.setMinimumWidth(190)
+        self.theme_combo.addItem(tr("settings.theme_dark"), "dark")
+        self.theme_combo.addItem(tr("settings.theme_light"), "light")
+        self._field(
+            gen, "settings.theme", [(self.theme_combo, 0)],
+            hint_key="settings.theme_hint", trailing_stretch=True,
+        )
         self.lang_combo = ComboBox()
         self.lang_combo.setMinimumWidth(190)
         for code, name in self.ctx.i18n.available_languages():
@@ -219,7 +272,11 @@ class SettingsPage(QWidget):
 
     def _fill(self, s: Settings) -> None:
         self.endpoint_edit.setText(s.endpoint)
-        self.proxy_edit.setText(s.proxy)
+        scheme, host, port = split_proxy(s.proxy)
+        index = self.proxy_proto.findData(scheme)
+        self.proxy_proto.setCurrentIndex(index if index >= 0 else 0)
+        self.proxy_host.setText(host)
+        self.proxy_port.setText(port)
         self.token_edit.setText(s.hf_token)
         self.dir_edit.setText(s.download_dir)
         self.spin_concurrency.setValue(int(s.max_concurrent))
@@ -227,6 +284,9 @@ class SettingsPage(QWidget):
         index = self.lang_combo.findData(s.language)
         if index >= 0:
             self.lang_combo.setCurrentIndex(index)
+        theme_index = self.theme_combo.findData(s.theme)
+        if theme_index >= 0:
+            self.theme_combo.setCurrentIndex(theme_index)
         self._update_current_labels()
 
     def _language_name(self, code: str) -> str:
@@ -260,11 +320,13 @@ class SettingsPage(QWidget):
             ctx.toast(tr("settings.invalid_endpoint"), "err")
             self.endpoint_edit.setFocus()
             return
+        proxy_host = self.proxy_host.text().strip()
+        proxy_port = self.proxy_port.text().strip()
         try:
-            proxy = normalize_proxy(self.proxy_edit.text())
+            proxy = build_proxy(str(self.proxy_proto.currentData() or "http"), proxy_host, proxy_port)
         except ValueError:
             ctx.toast(tr("settings.invalid_proxy"), "err")
-            self.proxy_edit.setFocus()
+            (self.proxy_host if not proxy_host else self.proxy_port).setFocus()
             return
         dir_text = self.dir_edit.text().strip()
         download_dir = ""
@@ -276,6 +338,7 @@ class SettingsPage(QWidget):
                 return
             download_dir = str(expanded)
         language = str(self.lang_combo.currentData() or ctx.settings.language)
+        theme = str(self.theme_combo.currentData() or "dark")
         new_settings = Settings(
             endpoint=endpoint,
             download_dir=download_dir,
@@ -284,6 +347,7 @@ class SettingsPage(QWidget):
             proxy=proxy,
             hf_token=normalize_token(self.token_edit.text()),
             language=language,
+            theme=theme,
         )
         try:
             saved = ctx.store.save(new_settings)
@@ -315,8 +379,12 @@ class SettingsPage(QWidget):
             else:
                 hint.setText(tr(key))
         self.endpoint_edit.setPlaceholderText(tr("settings.endpoint_placeholder"))
-        self.proxy_edit.setPlaceholderText(tr("settings.proxy_placeholder"))
+        self.proxy_host.setPlaceholderText("127.0.0.1")
+        self.proxy_port.setPlaceholderText("7890")
         self.token_edit.setPlaceholderText(tr("settings.token_placeholder"))
+        for i in range(self.theme_combo.count()):
+            code = self.theme_combo.itemData(i)
+            self.theme_combo.setItemText(i, tr("settings.theme_dark" if code == "dark" else "settings.theme_light"))
         self._refresh_token_button()
         self.spin_speed.setSpecialValueText(tr("settings.speed_unlimited"))
         self.btn_official.setText(tr("settings.use_official"))
