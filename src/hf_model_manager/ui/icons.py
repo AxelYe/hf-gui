@@ -74,8 +74,9 @@ def _draw_play(p: QPainter) -> None:
     path.lineTo(8.0, 18.8)
     path.closeSubpath()
     p.setPen(Qt.NoPen)
-    p.setBrush(p.pen().color() if False else p.brush())
-    p.setBrush(QColor(p.pen().color()))
+    # Use the requested icon colour (stored by pixmap()); reading it from the
+    # pen after setPen(Qt.NoPen) produced a black play icon on every button.
+    p.setBrush(QColor(_current_color))
     p.drawPath(path)
 
 
@@ -269,7 +270,7 @@ def app_icon(dpr: float = 2.0) -> QIcon:
     p.setPen(Qt.NoPen)
     p.setBrush(grad)
     p.drawRoundedRect(QRectF(2, 2, 60, 60), 16, 16)
-    white = QColor("#FFFFFF")
+    white = QColor(C.ON_ACCENT)
     pen = QPen(white, 4.2)
     pen.setCapStyle(Qt.RoundCap)
     pen.setJoinStyle(Qt.RoundJoin)

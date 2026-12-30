@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 from .config import SettingsStore
 from .core.download import DownloadManager
 from .core.hub import HubService
+from .core.inference import InferenceManager
 from .i18n import ensure_locale_files, i18n
 from .paths import APP_ID, APP_NAME, app_dir
 from .ui import icons
@@ -61,7 +62,8 @@ def main(argv: list[str] | None = None) -> int:
         max_concurrent=settings.max_concurrent,
         speed_limit_kbps=settings.speed_limit_kbps,
     )
-    ctx = AppContext(hub=hub, manager=manager, store=store, i18n=i18n)
+    inference = InferenceManager(store=store, listener=bridge.on_event)
+    ctx = AppContext(hub=hub, manager=manager, store=store, i18n=i18n, inference=inference)
     window = MainWindow(ctx, bridge)
     window.show()
     smoke = os.environ.get("HF_MODEL_MANAGER_SMOKE")
@@ -75,6 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return int(app.exec())
     finally:
+        inference.shutdown()
         manager.shutdown()
 
 

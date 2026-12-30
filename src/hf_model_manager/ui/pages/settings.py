@@ -15,9 +15,11 @@ from ...config import (
     CONCURRENCY_MAX, CONCURRENCY_MIN, MIRROR_ENDPOINT, OFFICIAL_ENDPOINT, PROXY_SCHEMES, Settings,
     build_proxy, normalize_endpoint, normalize_token, split_proxy,
 )
+from ...core.inference import engine_adapters
+from ... import paths as app_paths
 from ..context import AppContext
 from ..fmt import format_bytes
-from ..theme import C
+from ..theme import C, RADIUS_LG
 from ..widgets import ComboBox, SpinBox, SurfaceCard
 from .common import PageHeader, ScrollColumn, make_button
 
@@ -32,12 +34,14 @@ class SettingsPage(QWidget):
         self._hints: dict[str, QLabel] = {}
         self._placeholder_labels: dict[str, tuple] = {}
         self._token_visible = False
+        self._engine_path_rows: list[dict] = []
+        self.engine_path_edits: dict[tuple[str, str], QLineEdit] = {}
         self._build()
         self._fill(ctx.settings)
 
     # ------------------------------------------------------------------ build
     def _card(self, layout: QVBoxLayout, title_key: str) -> QVBoxLayout:
-        card = SurfaceCard(radius=14, base=C.SURFACE, border=C.BORDER)
+        card = SurfaceCard(radius=RADIUS_LG, base=C.SURFACE, border=C.BORDER)
         lay = QVBoxLayout(card)
         lay.setContentsMargins(20, 16, 20, 18)
         lay.setSpacing(14)
@@ -214,6 +218,49 @@ class SettingsPage(QWidget):
             hint_key="settings.speed_limit_hint", trailing_stretch=True,
         )
 
+        # ---- inference engines ----
+        inf = self._card(self.form_layout, "settings.section_inference")
+        self.engine_combo = ComboBox()
+        self.engine_combo.setMinimumWidth(240)
+        self.engine_combo.addItem(tr("settings.engine_auto"), "")
+        for adapter in engine_adapters():
+            self.engine_combo.addItem(adapter.name, adapter.id)
+        self._field(
+            inf, "settings.default_engine", [(self.engine_combo, 0)],
+            hint_key="settings.engine_hint", trailing_stretch=True,
+        )
+        for adapter in engine_adapters():
+            for mode in adapter.modes():
+                box = QVBoxLayout()
+                box.setSpacing(6)
+                label = QLabel(tr(
+                    "settings.engine_path", engine=adapter.name, mode=tr(mode.executable_label_key),
+                ))
+                label.setStyleSheet(f"color: {C.TEXT}; font-size: 10pt; font-weight: 600;")
+                box.addWidget(label)
+                row = QHBoxLayout()
+                row.setSpacing(8)
+                edit = QLineEdit()
+                edit.setMinimumHeight(38)
+                edit.setClearButtonEnabled(True)
+                edit.setPlaceholderText(tr("settings.engine_path_placeholder"))
+                browse = make_button(tr("common.browse"), "secondary", "folder")
+                browse.clicked.connect(
+                    lambda _checked=False, field=edit, ad=adapter, md=mode: self._browse_engine_path(field, ad, md)
+                )
+                clear = make_button(tr("settings.clear_path"), "ghost", "close")
+                clear.clicked.connect(edit.clear)
+                row.addWidget(edit, 1)
+                row.addWidget(browse, 0)
+                row.addWidget(clear, 0)
+                box.addLayout(row)
+                inf.addLayout(box)
+                self._engine_path_rows.append({
+                    "adapter": adapter, "mode": mode, "label": label,
+                    "edit": edit, "browse": browse, "clear": clear,
+                })
+                self.engine_path_edits[(adapter.id, mode.executable_key)] = edit
+
         # ---- general ----
         gen = self._card(self.form_layout, "settings.section_general")
         self.theme_combo = ComboBox()
@@ -266,6 +313,23 @@ class SettingsPage(QWidget):
         self.token_edit.setEchoMode(mode)
         self._refresh_token_button()
 
+    def _browse_engine_path(self, edit: QLineEdit, adapter, mode) -> None:
+        tr = self.ctx.tr
+        current = edit.text().strip()
+        if current:
+            path = Path(current)
+            start = str(path if path.is_dir() else path.parent)
+        else:
+            start = str(app_paths.app_dir())
+        chosen, _ = QFileDialog.getOpenFileName(
+            self,
+            tr("settings.engine_path", engine=adapter.name, mode=tr(mode.executable_label_key)),
+            start,
+            tr("settings.engine_filter"),
+        )
+        if chosen:
+            edit.setText(os.path.normpath(chosen))
+
     def _refresh_token_button(self) -> None:
         key = "settings.token_hide" if self._token_visible else "settings.token_show"
         self.token_toggle_btn.setText(self.ctx.tr(key))
@@ -287,6 +351,11 @@ class SettingsPage(QWidget):
         theme_index = self.theme_combo.findData(s.theme)
         if theme_index >= 0:
             self.theme_combo.setCurrentIndex(theme_index)
+        engine_index = self.engine_combo.findData(s.inference_engine or "")
+        self.engine_combo.setCurrentIndex(engine_index if engine_index >= 0 else 0)
+        for row in self._engine_path_rows:
+            engine_paths = s.engine_paths.get(row["adapter"].id, {}) or {}
+            row["edit"].setText(str(engine_paths.get(row["mode"].executable_key, "") or ""))
         self._update_current_labels()
 
     def _language_name(self, code: str) -> str:
@@ -339,6 +408,24 @@ class SettingsPage(QWidget):
             download_dir = str(expanded)
         language = str(self.lang_combo.currentData() or ctx.settings.language)
         theme = str(self.theme_combo.currentData() or "dark")
+        engine_paths: dict[str, dict[str, str]] = {}
+        for engine_id, paths in (ctx.settings.engine_paths or {}).items():
+            if isinstance(paths, dict):
+                cleaned = {
+                    str(key): str(value).strip()
+                    for key, value in paths.items()
+                    if isinstance(value, str) and value.strip()
+                }
+                if cleaned:
+                    engine_paths[str(engine_id)] = cleaned
+        for row in self._engine_path_rows:
+            bucket = engine_paths.setdefault(row["adapter"].id, {})
+            value = row["edit"].text().strip()
+            if value:
+                bucket[row["mode"].executable_key] = value
+            else:
+                bucket.pop(row["mode"].executable_key, None)
+        engine_paths = {key: paths for key, paths in engine_paths.items() if paths}
         new_settings = Settings(
             endpoint=endpoint,
             download_dir=download_dir,
@@ -348,6 +435,8 @@ class SettingsPage(QWidget):
             hf_token=normalize_token(self.token_edit.text()),
             language=language,
             theme=theme,
+            inference_engine=str(self.engine_combo.currentData() or ""),
+            engine_paths=engine_paths,
         )
         try:
             saved = ctx.store.save(new_settings)
@@ -391,6 +480,15 @@ class SettingsPage(QWidget):
         self.btn_mirror.setText(tr("settings.use_mirror"))
         self.browse_btn.setText(tr("common.browse"))
         self.dir_reset_btn.setText(tr("settings.dir_reset"))
+        self.engine_combo.setItemText(0, tr("settings.engine_auto"))
+        for row in self._engine_path_rows:
+            row["label"].setText(tr(
+                "settings.engine_path", engine=row["adapter"].name,
+                mode=tr(row["mode"].executable_label_key),
+            ))
+            row["edit"].setPlaceholderText(tr("settings.engine_path_placeholder"))
+            row["browse"].setText(tr("common.browse"))
+            row["clear"].setText(tr("settings.clear_path"))
         self.reload_locale_btn.setText(tr("settings.reload_locale"))
         self.reset_btn.setText(tr("settings.reset"))
         self.save_btn.setText(tr("settings.save"))

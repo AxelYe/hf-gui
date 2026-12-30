@@ -16,7 +16,7 @@ from ..async_utils import run_async
 from ..context import AppContext
 from ..dialogs import ModelDetailDialog
 from ..fmt import format_count, format_date
-from ..theme import C, qcolor
+from ..theme import C, RADIUS_LG, RADIUS_PILL, qcolor
 from ..widgets import Avatar, CheckBox, ComboBox, ElidedLabel, IconButton, Pill, SkeletonCard, SurfaceCard
 from .common import CardGrid, EmptyState, PageHeader, ScrollColumn, make_button
 
@@ -48,7 +48,7 @@ class Chip(QPushButton):
                 f" background: {_rgba(C.ACCENT, 0.18)};"
                 f" color: {C.TEXT};"
                 f" border: 1px solid {_rgba(C.ACCENT, 0.65)};"
-                " border-radius: 15px; padding: 4px 14px; font-size: 9pt; font-weight: 600; }"
+                f" border-radius: {RADIUS_PILL}px; padding: 4px 14px; font-size: 9pt; font-weight: 600; }}"
             )
         else:
             self.setStyleSheet(
@@ -56,7 +56,7 @@ class Chip(QPushButton):
                 f" background: {C.SURFACE};"
                 f" color: {C.TEXT_MUTED};"
                 f" border: 1px solid {C.BORDER};"
-                " border-radius: 15px; padding: 4px 14px; font-size: 9pt; }"
+                f" border-radius: {RADIUS_PILL}px; padding: 4px 14px; font-size: 9pt; }}"
                 "QPushButton:hover {"
                 f" color: {C.TEXT}; border-color: {C.BORDER_LIGHT}; background: {C.SURFACE_2}; }}"
             )
@@ -84,7 +84,7 @@ class ModelCard(SurfaceCard):
     """Card summarizing a model returned by the Hub search."""
 
     def __init__(self, model, ctx: AppContext, parent: QWidget | None = None):
-        super().__init__(parent, radius=16, hoverable=True, clickable=True)
+        super().__init__(parent, radius=RADIUS_LG, hoverable=True, clickable=True)
         self.ctx = ctx
         self.model = model
         self._downloaded = False
@@ -258,7 +258,7 @@ class BrowsePage(QWidget):
         root.addLayout(chips_row)
 
         # collapsible filter panel
-        self.filter_panel = SurfaceCard(radius=14, base=C.SURFACE, border=C.BORDER)
+        self.filter_panel = SurfaceCard(radius=RADIUS_LG, base=C.SURFACE, border=C.BORDER)
         grid = QGridLayout(self.filter_panel)
         grid.setContentsMargins(16, 14, 16, 14)
         grid.setHorizontalSpacing(12)

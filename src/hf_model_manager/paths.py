@@ -65,6 +65,11 @@ def settings_path() -> Path:
     return app_dir() / "settings.json"
 
 
+def logs_dir() -> Path:
+    """Directory for inference engine run logs (next to the executable)."""
+    return app_dir() / "logs"
+
+
 def downloads_state_filename() -> str:
     return ".hf-model-manager.json"
 

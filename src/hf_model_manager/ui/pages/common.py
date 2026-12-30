@@ -8,22 +8,18 @@ from PySide6.QtWidgets import (
 )
 
 from .. import icons
-from ..theme import C, qcolor
+from ..theme import C, RADIUS_PILL, qcolor
+from ..widgets import ThemedButton
 
 
 def make_button(text: str, variant: str = "secondary", icon_name: str | None = None,
                 icon_color: str | None = None, small: bool = True,
                 parent: QWidget | None = None) -> QPushButton:
-    btn = QPushButton(text, parent)
-    btn.setProperty("variant", variant)
-    if small:
-        btn.setProperty("size", "small")
-    if icon_name:
-        color = icon_color or (C.TEXT if variant in ("secondary", "ghost") else "#FFFFFF")
-        btn.setIcon(icons.icon(icon_name, color, 16))
-        btn.setIconSize(QSize(15, 15))
-    btn.setCursor(Qt.PointingHandCursor)
-    return btn
+    """Create a styled button; icon and text colours are resolved by the theme."""
+    return ThemedButton(
+        text, variant=variant, icon_name=icon_name, icon_color=icon_color,
+        small=small, parent=parent,
+    )
 
 
 class CardGrid(QWidget):
@@ -95,6 +91,11 @@ class CardGrid(QWidget):
         cols = self._columns_for_width() if self.width() > 0 else 1
         if width > 0 and self.width() <= 0:
             cols = max(1, min(self._max_cols, int((width + self._gap) // (self._min_col + self._gap))))
+        # Re-adding an item to a different grid cell does not reliably move it
+        # across Qt versions; clear the old cells first while keeping widgets
+        # parented so their state and signals survive the relayout.
+        while self._grid.count():
+            self._grid.takeAt(0)
         for i, item in enumerate(self._items):
             self._grid.addWidget(item, i // cols, i % cols)
         for c in range(self._max_cols):
@@ -110,18 +111,20 @@ class ScrollColumn(QScrollArea):
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollArea > QWidget > QWidget { background: transparent; }"
-        )
+        # Global QSS styles QScrollArea/viewport.  Never put a bare
+        # ``background: transparent`` on the content widget: it cascades to
+        # every descendant and erases button variant backgrounds.
         self.viewport().setAutoFillBackground(False)
         self._content = QWidget()
         self._content.setObjectName("scrollContent")
-        self._content.setStyleSheet("background: transparent;")
+        self._content.setAutoFillBackground(False)
         self.body = QVBoxLayout(self._content)
         self.body.setContentsMargins(0, 0, 10, 10)
         self.body.setSpacing(12)
         self.setWidget(self._content)
+        # QScrollArea.setWidget() turns autoFillBackground back on; keep it off so
+        # the content stays transparent without a cascading stylesheet rule.
+        self._content.setAutoFillBackground(False)
 
 
 class PageHeader(QWidget):
@@ -183,7 +186,7 @@ class EmptyState(QWidget):
     def _set_accent(self, accent: str) -> None:
         c = qcolor(accent, 0.14)
         self._badge.setStyleSheet(
-            f"background: rgba({c.red()}, {c.green()}, {c.blue()}, {c.alpha()}); border-radius: 32px;"
+            f"background: rgba({c.red()}, {c.green()}, {c.blue()}, {c.alpha()}); border-radius: {RADIUS_PILL}px;"
         )
 
     def add_widget(self, widget: QWidget) -> None:

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 import threading
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -122,6 +122,24 @@ def _hf_default_download_dir() -> str:
     return str(hf_constants.HF_HUB_CACHE)
 
 
+def sanitize_engine_paths(value) -> dict[str, dict[str, str]]:
+    """Return a clean {engine_id: {mode: path}} mapping."""
+    if not isinstance(value, dict):
+        return {}
+    clean: dict[str, dict[str, str]] = {}
+    for engine_id, modes in value.items():
+        if not isinstance(engine_id, str) or not isinstance(modes, dict):
+            continue
+        entries = {
+            str(mode): str(path).strip()
+            for mode, path in modes.items()
+            if isinstance(path, (str, os.PathLike)) and str(path).strip()
+        }
+        if entries:
+            clean[engine_id.strip()] = entries
+    return clean
+
+
 @dataclass
 class Settings:
     endpoint: str = DEFAULT_ENDPOINT
@@ -132,6 +150,8 @@ class Settings:
     hf_token: str = ""
     language: str = "zh_CN"
     theme: str = DEFAULT_THEME
+    inference_engine: str = ""
+    engine_paths: dict = field(default_factory=dict)
 
     # ---- derived values -------------------------------------------------
     @property
@@ -186,6 +206,8 @@ class Settings:
             hf_token=normalize_token(self.hf_token),
             language=language,
             theme=theme,
+            inference_engine=(self.inference_engine or "").strip(),
+            engine_paths=sanitize_engine_paths(self.engine_paths),
         )
 
 

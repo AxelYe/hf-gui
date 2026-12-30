@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 
+from PySide6.QtCore import QEvent, QObject, Signal
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
@@ -35,6 +36,7 @@ DARK_TOKENS = {
     "PURPLE": "#C084FC",
     "SHADOW": "#05070B",
     "OVERLAY": "#FFFFFF",
+    "ON_ACCENT": "#FFFFFF",
     "SCROLL_HANDLE_HOVER": "#4A5876",
     "BACKDROP": "rgba(5, 7, 11, 170)",
     "CARD_TOP": "#FFFFFF",
@@ -68,6 +70,7 @@ LIGHT_TOKENS = {
     "PURPLE": "#8B5CF6",
     "SHADOW": "#1A2233",
     "OVERLAY": "#0B1220",
+    "ON_ACCENT": "#FFFFFF",
     "SCROLL_HANDLE_HOVER": "#95A2BA",
     "BACKDROP": "rgba(20, 30, 55, 120)",
     "CARD_TOP": "#FFFFFF",
@@ -75,6 +78,23 @@ LIGHT_TOKENS = {
 
 _THEME_TOKENS = {"dark": DARK_TOKENS, "light": LIGHT_TOKENS}
 _current_theme = "dark"
+
+# Corner radii used by QSS rules and custom painting.  Keep every rounded
+# surface on this scale instead of inventing one-off values.
+RADIUS_XS = 6          # tiny items: tooltips, list/menu items, checkboxes
+RADIUS_SM = 8          # small buttons, flat icon buttons, popups
+RADIUS_MD = 10         # regular buttons and inputs
+RADIUS_LG = 14         # cards and large surfaces
+RADIUS_PILL = 999      # pills, chips, toggles, scrollbar handles
+
+
+class _ThemeBus(QObject):
+    """Notifies theme-aware widgets after tokens and QSS have been updated."""
+
+    changed = Signal(str)
+
+
+theme_bus = _ThemeBus()
 
 
 class C:
@@ -106,6 +126,50 @@ def set_theme(name: str) -> None:
 
 def current_theme() -> str:
     return _current_theme
+
+
+# Text/icon role for each button variant.  Icons must use the same role as
+# the stylesheet text colour, otherwise one of them stays in the old theme.
+_BUTTON_TEXT_TOKENS = {
+    "primary": "ON_ACCENT",
+    "secondary": "TEXT",
+    "ghost": "TEXT_MUTED",
+    "danger": "ERR",
+}
+
+
+def button_text_token(variant: str) -> str:
+    return _BUTTON_TEXT_TOKENS.get((variant or "").strip(), "TEXT")
+
+
+def button_fg_color(variant: str, enabled: bool = True) -> str:
+    """Foreground/icon colour token for a button variant in the active theme."""
+    if not enabled:
+        return C.PRIMARY_DISABLED_FG if variant == "primary" else C.TEXT_FAINT
+    return getattr(C, button_text_token(variant))
+
+
+def button_icon_color(variant: str, enabled: bool = True) -> str:
+    return button_fg_color(variant, enabled)
+
+
+def token_name_for(color: str) -> str | None:
+    """Best-effort reverse lookup of a theme token from its current value."""
+    normalized = (color or "").strip().upper()
+    if not normalized:
+        return None
+    # Semantic colours first: several surfaces share #FFFFFF in the light
+    # theme, but an icon asking for white means the on-accent role.
+    for key in (
+        "TEXT", "TEXT_MUTED", "TEXT_FAINT", "ACCENT", "ACCENT_2", "ACCENT_HOVER",
+        "ACCENT_HOVER_2", "ACCENT_PRESSED", "ACCENT_PRESSED_2", "ERR", "OK", "WARN",
+        "INFO", "PURPLE", "PRIMARY_DISABLED_FG", "ON_ACCENT", "SURFACE", "SURFACE_2",
+        "SURFACE_3", "BORDER", "BORDER_LIGHT", "BG", "BG_SIDEBAR",
+    ):
+        value = getattr(C, key, None)
+        if value is not None and value.strip().upper() == normalized:
+            return key
+    return None
 
 
 # Platform appropriate UI fonts (first installed family wins).
@@ -161,7 +225,7 @@ QToolTip {{
     background: {C.SURFACE_3};
     color: {C.TEXT};
     border: 1px solid {C.BORDER_LIGHT};
-    border-radius: 6px;
+    border-radius: {RADIUS_XS}px;
     padding: 5px 8px;
 }}
 QFrame#sidebar {{
@@ -195,29 +259,29 @@ QLabel#faint {{
 QLabel#errorText {{
     color: {C.ERR};
 }}
-QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
+QLineEdit, QPlainTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
     background: {C.SURFACE_2};
     color: {C.TEXT};
     border: 1px solid {C.BORDER};
-    border-radius: 10px;
+    border-radius: {RADIUS_MD}px;
     padding: 8px 12px;
     min-height: 20px;
     selection-background-color: {C.ACCENT};
-    selection-color: white;
+    selection-color: {C.ON_ACCENT};
 }}
-QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {{
+QLineEdit:hover, QPlainTextEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {{
     border-color: {C.BORDER_LIGHT};
 }}
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
     border-color: {C.ACCENT};
     background: {C.SURFACE_3};
 }}
-QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{
+QLineEdit:disabled, QPlainTextEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{
     color: {C.TEXT_FAINT};
     background: {C.SURFACE};
 }}
 QLineEdit#searchInput {{
-    border-radius: 13px;
+    border-radius: {RADIUS_MD}px;
     padding: 10px 14px 10px 8px;
     font-size: 10.5pt;
 }}
@@ -241,7 +305,7 @@ QComboBox QAbstractItemView {{
     background: {C.SURFACE_2};
     color: {C.TEXT};
     border: 1px solid {C.BORDER_LIGHT};
-    border-radius: 8px;
+    border-radius: {RADIUS_SM}px;
     padding: 4px;
     outline: 0;
     selection-background-color: {C.SURFACE_3};
@@ -249,7 +313,7 @@ QComboBox QAbstractItemView {{
 }}
 QComboBox QAbstractItemView::item {{
     padding: 6px 10px;
-    border-radius: 6px;
+    border-radius: {RADIUS_XS}px;
     min-height: 24px;
 }}
 QComboBox QAbstractItemView::item:hover {{
@@ -273,7 +337,7 @@ QSpinBox::down-button, QDoubleSpinBox::down-button {{
 QSpinBox::up-button:hover, QSpinBox::down-button:hover,
 QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {{
     background: {C.SURFACE_3};
-    border-radius: 4px;
+    border-radius: {RADIUS_XS}px;
 }}
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
     image: none;
@@ -292,7 +356,7 @@ QSpinBox, QDoubleSpinBox {{
 }}
 QPushButton {{
     border: none;
-    border-radius: 10px;
+    border-radius: {RADIUS_MD}px;
     padding: 9px 16px;
     background: {C.SURFACE_2};
     color: {C.TEXT};
@@ -311,7 +375,7 @@ QPushButton:disabled {{
 }}
 QPushButton[variant="primary"] {{
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {C.ACCENT}, stop:1 {C.ACCENT_2});
-    color: #FFFFFF;
+    color: {C.ON_ACCENT};
     font-weight: 600;
 }}
 QPushButton[variant="primary"]:hover {{
@@ -355,14 +419,14 @@ QPushButton[variant="danger"]:disabled {{
 }}
 QPushButton[size="small"] {{
     padding: 5px 12px;
-    border-radius: 8px;
+    border-radius: {RADIUS_SM}px;
     font-size: 9.5pt;
     min-height: 18px;
 }}
 QPushButton[flat="true"] {{
     background: transparent;
     padding: 6px;
-    border-radius: 8px;
+    border-radius: {RADIUS_SM}px;
 }}
 QPushButton[flat="true"]:hover {{
     background: {C.SURFACE_3};
@@ -381,7 +445,7 @@ QScrollBar:vertical {{
 }}
 QScrollBar::handle:vertical {{
     background: {C.BORDER_LIGHT};
-    border-radius: 3px;
+    border-radius: {RADIUS_PILL}px;
     min-height: 36px;
 }}
 QScrollBar::handle:vertical:hover {{
@@ -399,7 +463,7 @@ QScrollBar:horizontal {{
 }}
 QScrollBar::handle:horizontal {{
     background: {C.BORDER_LIGHT};
-    border-radius: 3px;
+    border-radius: {RADIUS_PILL}px;
     min-width: 36px;
 }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
@@ -414,12 +478,12 @@ QCheckBox {{
 QMenu {{
     background: {C.SURFACE_2};
     border: 1px solid {C.BORDER_LIGHT};
-    border-radius: 8px;
+    border-radius: {RADIUS_SM}px;
     padding: 4px;
 }}
 QMenu::item {{
     padding: 6px 18px;
-    border-radius: 6px;
+    border-radius: {RADIUS_XS}px;
 }}
 QMenu::item:selected {{
     background: {C.SURFACE_3};
@@ -428,6 +492,54 @@ QSplitter::handle {{
     background: {C.BORDER};
 }}
 """
+
+
+def _tooltip_palette() -> QPalette:
+    palette = QPalette()
+    palette.setColor(QPalette.Window, QColor(C.SURFACE_3))
+    palette.setColor(QPalette.Base, QColor(C.SURFACE_3))
+    palette.setColor(QPalette.ToolTipBase, QColor(C.SURFACE_3))
+    palette.setColor(QPalette.ToolTipText, QColor(C.TEXT))
+    palette.setColor(QPalette.WindowText, QColor(C.TEXT))
+    palette.setColor(QPalette.Text, QColor(C.TEXT))
+    palette.setColor(QPalette.Button, QColor(C.SURFACE_3))
+    palette.setColor(QPalette.ButtonText, QColor(C.TEXT))
+    palette.setColor(QPalette.Highlight, QColor(C.SURFACE_2))
+    palette.setColor(QPalette.HighlightedText, QColor(C.TEXT))
+    palette.setColor(QPalette.PlaceholderText, QColor(C.TEXT_FAINT))
+    return palette
+
+
+def _is_tip_label(widget) -> bool:
+    if widget is None:
+        return False
+    meta = widget.metaObject()
+    return meta is not None and meta.className() == "QTipLabel"
+
+
+class _TooltipThemeSync(QObject):
+    """Keep native QToolTip windows on the active theme palette.
+
+    Qt builds a tooltip's palette from the widget it is attached to. Widgets
+    styled with a transparent background (flat buttons, cards, labels) carry a
+    black Window colour, so their tooltips would otherwise show a dark window
+    in the light theme.
+    """
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Show and _is_tip_label(watched):
+            watched.setPalette(_tooltip_palette())
+        elif event.type() == QEvent.ToolTip:
+            for widget in QApplication.topLevelWidgets():
+                if _is_tip_label(widget):
+                    widget.setPalette(_tooltip_palette())
+        return False
+
+
+def _sync_existing_tooltips() -> None:
+    for widget in QApplication.topLevelWidgets():
+        if _is_tip_label(widget):
+            widget.setPalette(_tooltip_palette())
 
 
 def apply_theme(app: QApplication, theme_name: str | None = None) -> None:
@@ -451,10 +563,16 @@ def apply_theme(app: QApplication, theme_name: str | None = None) -> None:
     palette.setColor(QPalette.ToolTipBase, QColor(C.SURFACE_3))
     palette.setColor(QPalette.ToolTipText, QColor(C.TEXT))
     palette.setColor(QPalette.Highlight, QColor(C.ACCENT))
-    palette.setColor(QPalette.HighlightedText, QColor("#FFFFFF"))
+    palette.setColor(QPalette.HighlightedText, QColor(C.ON_ACCENT))
     palette.setColor(QPalette.PlaceholderText, QColor(C.TEXT_FAINT))
     palette.setColor(QPalette.Link, QColor(C.ACCENT))
     palette.setColor(QPalette.Disabled, QPalette.Text, QColor(C.TEXT_FAINT))
     palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(C.TEXT_FAINT))
     app.setPalette(palette)
     app.setStyleSheet(build_stylesheet())
+    if not isinstance(getattr(app, "_tooltip_theme_sync", None), _TooltipThemeSync):
+        sync = _TooltipThemeSync(app)
+        app._tooltip_theme_sync = sync
+        app.installEventFilter(sync)
+    _sync_existing_tooltips()
+    theme_bus.changed.emit(_current_theme)

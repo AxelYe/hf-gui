@@ -8,12 +8,15 @@ from PySide6.QtCore import (Property, QEasingCurve, QEvent, QPoint, QPointF, QPr
                             QRect, QRectF, QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient,
                            QPainter, QPainterPath, QPalette, QPen, QPolygonF, QRegion)
-from PySide6.QtWidgets import (QAbstractButton, QComboBox, QFrame, QGraphicsOpacityEffect,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QFrame, QGraphicsOpacityEffect,
                                QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QSpinBox,
-                               QStyle, QStyleOptionSpinBox, QVBoxLayout, QWidget, QWidgetItem)
+                               QMenu, QStyle, QStyleOptionSpinBox, QVBoxLayout, QWidget, QWidgetItem)
 
 from . import icons
-from .theme import C, PILL_KINDS, mix, qcolor
+from .theme import (
+    C, PILL_KINDS, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_XS,
+    button_icon_color, mix, qcolor, theme_bus, token_name_for,
+)
 
 
 def repolish(widget: QWidget) -> None:
@@ -51,7 +54,7 @@ class Pill(QLabel):
         self._kind = kind
         fg, bg = pill_style(kind)
         self.setStyleSheet(
-            f"QLabel {{ color: {fg.name()}; background: {bg}; border-radius: 9px;"
+            f"QLabel {{ color: {fg.name()}; background: {bg}; border-radius: {RADIUS_PILL}px;"
             f" padding: 2px 9px; font-size: 9pt; font-weight: 600; }}"
         )
 
@@ -61,6 +64,58 @@ class Pill(QLabel):
             self.set_kind(kind)
 
 
+class ThemedButton(QPushButton):
+    """Text+icon button whose foreground roles follow the active theme.
+
+    Use ``variant`` (primary / secondary / ghost / danger) and let the theme
+    pick both the stylesheet text colour and the icon colour.  Icons are
+    regenerated when the theme or enabled state changes.
+    """
+
+    def __init__(self, text: str = "", variant: str = "secondary",
+                 icon_name: str | None = None, icon_color: str | None = None,
+                 small: bool = True, parent: QWidget | None = None):
+        super().__init__(text, parent)
+        self._variant = (variant or "secondary").strip()
+        self._icon_name = icon_name
+        self._icon_color_override = icon_color
+        self._icon_size = 16
+        self.setProperty("variant", self._variant)
+        if small:
+            self.setProperty("size", "small")
+        self.setCursor(Qt.PointingHandCursor)
+        if icon_name:
+            self.setIconSize(QSize(15, 15))
+        self._refresh_icon()
+        theme_bus.changed.connect(self._on_theme_changed)
+
+    def _refresh_icon(self) -> None:
+        if not self._icon_name:
+            return
+        color = self._icon_color_override or button_icon_color(self._variant, self.isEnabled())
+        self.setIcon(icons.icon(self._icon_name, color, self._icon_size))
+
+    def _on_theme_changed(self, _name: str = "") -> None:
+        self._refresh_icon()
+        repolish(self)
+
+    def changeEvent(self, event) -> None:
+        if event.type() == QEvent.EnabledChange:
+            self._refresh_icon()
+        super().changeEvent(event)
+
+    def set_icon_name(self, name: str | None, color: str | None = None) -> None:
+        self._icon_name = name
+        self._icon_color_override = color
+        self._refresh_icon()
+
+    def set_variant(self, variant: str) -> None:
+        self._variant = (variant or "secondary").strip()
+        self.setProperty("variant", self._variant)
+        repolish(self)
+        self._refresh_icon()
+
+
 class IconButton(QPushButton):
     """Square flat button with a painted vector icon."""
 
@@ -68,6 +123,7 @@ class IconButton(QPushButton):
                  icon_size: int = 18, color: str | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self._icon_name = icon_name
+        self._color_token = token_name_for(color) if color else "TEXT_MUTED"
         self._icon_color = color or C.TEXT_MUTED
         self._icon_size = icon_size
         self.setFlat(True)
@@ -78,14 +134,21 @@ class IconButton(QPushButton):
         self.setFocusPolicy(Qt.NoFocus)
         self.setToolTip(tooltip)
         self._refresh()
+        theme_bus.changed.connect(self._on_theme_changed)
 
     def _refresh(self) -> None:
+        if self._color_token:
+            self._icon_color = getattr(C, self._color_token, self._icon_color)
         self.setIcon(icons.icon(self._icon_name, self._icon_color, self._icon_size))
 
     def set_icon_name(self, name: str, color: str | None = None) -> None:
         self._icon_name = name
         if color:
             self._icon_color = color
+            self._color_token = token_name_for(color)
+        self._refresh()
+
+    def _on_theme_changed(self, _name: str = "") -> None:
         self._refresh()
 
     def set_tooltip(self, text: str) -> None:
@@ -96,12 +159,22 @@ class IconButton(QPushButton):
         super().enterEvent(event)
 
 
+def make_button(text: str, variant: str = "secondary", icon_name: str | None = None,
+                icon_color: str | None = None, small: bool = True,
+                parent: QWidget | None = None) -> ThemedButton:
+    """Create a themed button; preferred over constructing QPushButton directly."""
+    return ThemedButton(
+        text, variant=variant, icon_name=icon_name, icon_color=icon_color,
+        small=small, parent=parent,
+    )
+
+
 class SurfaceCard(QFrame):
     """Rounded surface with an animated hover highlight and optional click signal."""
 
     clicked = Signal()
 
-    def __init__(self, parent: QWidget | None = None, radius: float = 14.0,
+    def __init__(self, parent: QWidget | None = None, radius: float = RADIUS_LG,
                  hoverable: bool = False, clickable: bool = False, base: str | None = None,
                  border: str | None = None, accent: str | None = None):
         super().__init__(parent)
@@ -502,8 +575,8 @@ class CheckBox(QAbstractButton):
         if self.isChecked():
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(C.ACCENT))
-            p.drawRoundedRect(box, 5, 5)
-            pen = QPen(QColor("#FFFFFF"), 2.1)
+            p.drawRoundedRect(box, RADIUS_XS, RADIUS_XS)
+            pen = QPen(QColor(C.ON_ACCENT), 2.1)
             pen.setCapStyle(Qt.RoundCap)
             pen.setJoinStyle(Qt.RoundJoin)
             p.setPen(pen)
@@ -514,7 +587,7 @@ class CheckBox(QAbstractButton):
         else:
             p.setPen(QPen(mix(C.BORDER_LIGHT, C.ACCENT, self._hover), 1.4))
             p.setBrush(QColor(C.SURFACE_2))
-            p.drawRoundedRect(box, 5, 5)
+            p.drawRoundedRect(box, RADIUS_XS, RADIUS_XS)
         p.setPen(self._color)
         p.setFont(self.font())
         text_rect = QRectF(box.right() + 8, 0, self.width() - box.right() - 8, self.height())
@@ -565,7 +638,7 @@ class ToggleSwitch(QAbstractButton):
         d = r.height() - 6
         cx = r.left() + 3 + d / 2 + (r.width() - d - 6) * t
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#FFFFFF"))
+        p.setBrush(QColor(C.ON_ACCENT))
         p.drawEllipse(QPointF(cx, r.center().y()), d / 2, d / 2)
         p.end()
 
@@ -604,7 +677,7 @@ class Avatar(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(grad)
         p.drawEllipse(r)
-        p.setPen(QColor("#FFFFFF"))
+        p.setPen(QColor(C.ON_ACCENT))
         font = QFont(self.font())
         font.setPointSizeF(self._size * 0.32)
         font.setBold(True)
@@ -645,7 +718,7 @@ class SkeletonCard(QWidget):
         r = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
         p.setPen(QPen(QColor(C.BORDER), 1))
         p.setBrush(QColor(C.SURFACE))
-        p.drawRoundedRect(r, 14, 14)
+        p.drawRoundedRect(r, RADIUS_LG, RADIUS_LG)
         base = mix(C.SURFACE_3, C.BORDER_LIGHT, 0.35 + 0.35 * math.sin(self._phase * math.tau))
         p.setPen(Qt.NoPen)
         p.setBrush(base)
@@ -660,7 +733,7 @@ class SkeletonCard(QWidget):
             QRectF(20, 160, 80, 8),
         ]
         for b in blocks:
-            p.drawRoundedRect(b, 6, 6)
+            p.drawRoundedRect(b, RADIUS_XS, RADIUS_XS)
         p.restore()
         p.setPen(Qt.NoPen)
         p.setBrush(mix(base.name(), C.SURFACE, 0.4))
@@ -673,7 +746,7 @@ class StatCard(SurfaceCard):
 
     def __init__(self, title: str, value: str, icon_name: str, accent: str | None = None,
                  parent: QWidget | None = None):
-        super().__init__(parent, radius=14, hoverable=True)
+        super().__init__(parent, radius=RADIUS_LG, hoverable=True)
         accent = accent or C.ACCENT
         self._accent_hex = accent
         self.setMinimumHeight(86)
@@ -684,7 +757,7 @@ class StatCard(SurfaceCard):
         self._icon.setFixedSize(38, 38)
         self._icon.setAlignment(Qt.AlignCenter)
         self._icon.setPixmap(icons.pixmap(icon_name, accent, 20))
-        self._icon.setStyleSheet(f"background: rgba({QColor(accent).red()}, {QColor(accent).green()}, {QColor(accent).blue()}, 0.14); border-radius: 11px;")
+        self._icon.setStyleSheet(f"background: rgba({QColor(accent).red()}, {QColor(accent).green()}, {QColor(accent).blue()}, 0.14); border-radius: {RADIUS_MD}px;")
         lay.addWidget(self._icon)
         col = QVBoxLayout()
         col.setSpacing(1)
@@ -707,12 +780,12 @@ class StatCard(SurfaceCard):
         self._icon.setPixmap(icons.pixmap(icon_name, accent, 20))
         QColor(accent)
         self._icon.setStyleSheet(
-            f"background: rgba({QColor(accent).red()}, {QColor(accent).green()}, {QColor(accent).blue()}, 0.14); border-radius: 11px;"
+            f"background: rgba({QColor(accent).red()}, {QColor(accent).green()}, {QColor(accent).blue()}, 0.14); border-radius: {RADIUS_MD}px;"
         )
 
 
 class Toast(QWidget):
-    """Floating message pill with fade in/out."""
+    """Floating message card with fade in/out."""
 
     def __init__(self, parent: QWidget, text: str = "", kind: str = "info"):
         super().__init__(parent)
@@ -775,7 +848,7 @@ class Toast(QWidget):
         color = {"info": C.ACCENT, "ok": C.OK, "warn": C.WARN, "err": C.ERR}.get(self._kind, C.ACCENT)
         p.setPen(QPen(mix(C.BORDER_LIGHT, color, 0.45), 1))
         p.setBrush(QColor(C.SURFACE_3))
-        p.drawRoundedRect(r, 22, 22)
+        p.drawRoundedRect(r, RADIUS_LG, RADIUS_LG)
         p.drawPixmap(17, (self.height() - 18) // 2, icons.pixmap(self._icon_name, color, 18))
         p.setPen(QColor(C.TEXT))
         fm = QFontMetrics(self.font())
@@ -828,7 +901,7 @@ class ConfirmDialog(QWidget):
         self._overlay_effect = QGraphicsOpacityEffect(self)
         self._overlay_effect.setOpacity(0.0)
         self.setGraphicsEffect(self._overlay_effect)
-        self._card = SurfaceCard(self, radius=16, base=C.SURFACE_2, border=C.BORDER_LIGHT)
+        self._card = SurfaceCard(self, radius=RADIUS_LG, base=C.SURFACE_2, border=C.BORDER_LIGHT)
         self._card.setFixedWidth(430)
         lay = QVBoxLayout(self._card)
         lay.setContentsMargins(24, 22, 24, 20)
@@ -841,7 +914,7 @@ class ConfirmDialog(QWidget):
         color = C.ERR if danger else C.ACCENT
         icon.setPixmap(icons.pixmap("warn" if danger else "info", color, 20))
         icon.setStyleSheet(
-            f"background: rgba({QColor(color).red()}, {QColor(color).green()}, {QColor(color).blue()}, 0.15); border-radius: 10px;"
+            f"background: rgba({QColor(color).red()}, {QColor(color).green()}, {QColor(color).blue()}, 0.15); border-radius: {RADIUS_MD}px;"
         )
         head.addWidget(icon)
         self._title = QLabel(title)
@@ -857,11 +930,9 @@ class ConfirmDialog(QWidget):
         btns = QHBoxLayout()
         btns.setSpacing(10)
         btns.addStretch(1)
-        self._cancel = QPushButton(cancel_text)
-        self._cancel.setProperty("variant", "secondary")
+        self._cancel = ThemedButton(cancel_text, "secondary", small=False)
         self._cancel.clicked.connect(self._reject)
-        self._confirm = QPushButton(confirm_text)
-        self._confirm.setProperty("variant", "danger" if danger else "primary")
+        self._confirm = ThemedButton(confirm_text, "danger" if danger else "primary", small=False)
         self._confirm.clicked.connect(self._accept)
         btns.addWidget(self._cancel)
         btns.addWidget(self._confirm)
@@ -1041,6 +1112,67 @@ class SpinBox(QSpinBox):
             path.closeSubpath()
             painter.fillPath(path, color)
         painter.end()
+
+
+class ActionMenu(QMenu):
+    """Themed, rounded popup menu used for folded card actions."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setMinimumWidth(184)
+
+    def _round_menu(self) -> None:
+        if self.width() <= 0 or self.height() <= 0:
+            return
+        path = QPainterPath()
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path.addRoundedRect(rect, RADIUS_SM, RADIUS_SM)
+        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+
+    def _sync_palette(self) -> None:
+        # The popup is a native top-level window; after a runtime theme switch
+        # its palette can stay all-black, so apply the active theme explicitly.
+        palette = QPalette()
+        palette.setColor(QPalette.Window, QColor(C.SURFACE_2))
+        palette.setColor(QPalette.Base, QColor(C.SURFACE_2))
+        palette.setColor(QPalette.AlternateBase, QColor(C.SURFACE_3))
+        palette.setColor(QPalette.Text, QColor(C.TEXT))
+        palette.setColor(QPalette.WindowText, QColor(C.TEXT))
+        palette.setColor(QPalette.Highlight, QColor(C.SURFACE_3))
+        palette.setColor(QPalette.HighlightedText, QColor(C.TEXT))
+        palette.setColor(QPalette.Button, QColor(C.SURFACE_2))
+        palette.setColor(QPalette.ButtonText, QColor(C.TEXT))
+        palette.setColor(QPalette.PlaceholderText, QColor(C.TEXT_FAINT))
+        self.setPalette(palette)
+        self.setAutoFillBackground(True)
+
+    def showEvent(self, event) -> None:
+        self._sync_palette()
+        super().showEvent(event)
+        self._round_menu()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._round_menu()
+
+    def popup_for(self, anchor: QWidget) -> None:
+        """Open below the anchor, right-aligned, flipping up near screen edges."""
+        self._sync_palette()
+        hint = self.sizeHint()
+        width = max(hint.width(), self.minimumWidth())
+        height = hint.height()
+        screen = anchor.screen() or QApplication.primaryScreen()
+        available = screen.availableGeometry()
+        margin = 8
+        anchor_bottom = anchor.mapToGlobal(QPoint(anchor.width(), anchor.height() + 2))
+        x = anchor_bottom.x() - width
+        y = anchor_bottom.y()
+        if y + height > available.bottom() - margin:
+            anchor_top = anchor.mapToGlobal(QPoint(0, 0))
+            y = anchor_top.y() - height - 2
+        x = max(available.left() + margin, min(x, available.right() - margin - width))
+        y = max(available.top() + margin, min(y, available.bottom() - margin - height))
+        self.popup(QPoint(x, y))
 
 
 class ComboBox(QComboBox):

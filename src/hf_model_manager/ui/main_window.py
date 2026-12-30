@@ -14,13 +14,15 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.download import ACTIVE_STATUSES, EVENT_STRUCTURE, EVENT_TICK
+from ..core.inference import ACTIVE_STATUSES as RUN_ACTIVE, EVENT_INFERENCE, group_runs
 from . import icons
 from .context import AppContext
 from .pages.browse import BrowsePage
 from .pages.downloads import DownloadsPage
 from .pages.local import LocalPage
 from .pages.settings import SettingsPage
-from .theme import C, apply_theme, current_theme, qcolor
+from .run_panel import RunStatusPanel
+from .theme import C, RADIUS_MD, apply_theme, current_theme, qcolor
 from .widgets import FadeStack, ToastHost
 
 NAV_ORDER = ("browse", "downloads", "local", "settings")
@@ -125,14 +127,14 @@ class NavButton(QAbstractButton):
             grad.setColorAt(1.0, qcolor(C.ACCENT_2, 0.08 * a))
             p.setPen(Qt.NoPen)
             p.setBrush(grad)
-            p.drawRoundedRect(rect, 11, 11)
+            p.drawRoundedRect(rect, RADIUS_MD, RADIUS_MD)
             p.setPen(qcolor(C.ACCENT, 0.38 * a))
             p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(rect, 11, 11)
+            p.drawRoundedRect(rect, RADIUS_MD, RADIUS_MD)
         if hv > 0.001 and a < 0.999:
             p.setPen(Qt.NoPen)
             p.setBrush(qcolor(C.OVERLAY, 0.055 * hv * (1.0 - a)))
-            p.drawRoundedRect(rect, 11, 11)
+            p.drawRoundedRect(rect, RADIUS_MD, RADIUS_MD)
 
         # left accent indicator
         if a > 0.001:
@@ -188,7 +190,7 @@ class NavButton(QAbstractButton):
             p.setBrush(QColor(C.ACCENT))
             p.drawRoundedRect(QRectF(bx, by, bw, bh), bh / 2.0, bh / 2.0)
             p.setFont(bf)
-            p.setPen(QColor("#FFFFFF"))
+            p.setPen(QColor(C.ON_ACCENT))
             p.drawText(QRectF(bx, by, bw, bh), int(Qt.AlignCenter), label)
         p.end()
 
@@ -212,7 +214,7 @@ class Sidebar(QWidget):
         logo.setPixmap(icons.pixmap("download", C.ACCENT, 21))
         logo.setStyleSheet(
             f"background: {qcolor(C.ACCENT, 0.16).name(QColor.HexArgb)};"
-            " border-radius: 12px;"
+            f" border-radius: {RADIUS_MD}px;"
             f" border: 1px solid {qcolor(C.ACCENT, 0.35).name(QColor.HexArgb)};"
         )
         brand.addWidget(logo)
@@ -253,6 +255,16 @@ class Sidebar(QWidget):
         if btn is not None:
             btn.set_badge(count)
 
+    def add_status_panel(self, widget: QWidget) -> None:
+        """Place the inference status panel at the bottom, above Settings."""
+        anchor = self.buttons.get("settings")
+        if anchor is not None:
+            index = self._lay.indexOf(anchor)
+            if index >= 0:
+                self._lay.insertWidget(index, widget)
+                return
+        self._lay.addWidget(widget)
+
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, False)
@@ -273,6 +285,7 @@ class MainWindow(QMainWindow):
         self._pages: list[QWidget] = []
         self._nav: dict[str, NavButton] = {}
         self._task_status: dict[str, str] = {}
+        self._run_status: dict[str, str] = {}
 
         ctx.window = self
         ctx.toast = self.show_toast
@@ -305,10 +318,12 @@ class MainWindow(QMainWindow):
             self.stack.add_page(index, page)
             self._pages.append(page)
 
+        self.run_panel = RunStatusPanel(ctx)
         for key in NAV_ORDER:
             btn = self.sidebar.add_nav(key, ctx.tr(f"nav.{key}"), NAV_ICONS[key])
             btn.clicked.connect(lambda _checked=False, k=key: self.navigate(k))
             self._nav[key] = btn
+        self.sidebar.add_status_panel(self.run_panel)
 
         self.toast_host = ToastHost(central)
         self.toast_host.raise_()
@@ -328,6 +343,9 @@ class MainWindow(QMainWindow):
             "downloads",
             sum(1 for s in ctx.manager.snapshot() if s.status in ACTIVE_STATUSES),
         )
+        initial_runs = ctx.inference.snapshot() if ctx.inference is not None else ()
+        self._run_status = {r.run_id: r.status for r in initial_runs}
+        self.run_panel.set_runs(initial_runs)
         self.retranslate()
         self.navigate("browse", animate=False)
 
@@ -356,6 +374,9 @@ class MainWindow(QMainWindow):
             handler = getattr(page, "on_manager_event", None)
             if callable(handler):
                 handler(event, payload)
+        if event == EVENT_INFERENCE:
+            self._on_inference_event(payload)
+            return
         if event not in (EVENT_TICK, EVENT_STRUCTURE):
             return
         snapshots = list(payload or [])
@@ -372,6 +393,28 @@ class MainWindow(QMainWindow):
                 elif snap.status == "failed":
                     self.show_toast(self.ctx.tr("toast.failed", repo=snap.repo_id), "err")
         self._task_status = current
+
+    def _on_inference_event(self, payload) -> None:
+        snapshots = tuple(payload or ())
+        self.run_panel.set_runs(snapshots)
+        previous = self._run_status
+        current: dict[str, str] = {}
+        for snap in snapshots:
+            current[snap.run_id] = snap.status
+            old = previous.get(snap.run_id)
+            if old is not None and old != snap.status:
+                if snap.status == "completed":
+                    self.show_toast(self.ctx.tr("toast.run_completed", name=snap.model_name), "ok")
+                elif snap.status == "failed":
+                    self.show_toast(
+                        self.ctx.tr("toast.run_failed", name=snap.model_name, detail=snap.error or ""),
+                        "err",
+                    )
+                elif snap.status == "stopped":
+                    self.show_toast(self.ctx.tr("toast.run_stopped", name=snap.model_name), "info")
+        self._run_status = current
+        active = len(group_runs(snapshots))
+        self.run_panel.setToolTip(self.ctx.tr("runpanel.count_tip", count=active))
 
     def _on_language_changed(self, _language: str) -> None:
         self.retranslate()
@@ -412,8 +455,14 @@ class MainWindow(QMainWindow):
             handler = getattr(page, "retranslate", None)
             if callable(handler):
                 handler()
+        self.run_panel.retranslate()
 
     def closeEvent(self, event) -> None:
+        try:
+            if self.ctx.inference is not None:
+                self.ctx.inference.shutdown()
+        except Exception:  # noqa: BLE001 - never block closing
+            pass
         try:
             self.ctx.manager.shutdown()
         except Exception:  # noqa: BLE001 - never block closing

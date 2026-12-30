@@ -1,6 +1,6 @@
 # HF Model Manager
 
-现代风格的 Hugging Face 模型下载管理桌面应用：浏览/搜索模型、查看详情、断点续传下载、管理本地模型，并支持 Nuitka 单文件分发。
+现代风格的 Hugging Face 模型下载管理桌面应用：浏览/搜索模型、查看详情、断点续传下载、管理本地模型、通过推理引擎运行本地 GGUF 模型，并支持 Nuitka 单文件分发。
 
 界面基于 PySide6 自绘（无外部图片资源），内置暗色与亮色现代主题（可在设置中切换），包含淡入、悬停高亮、进度动画、Toast 提示与弹出层详情。
 
@@ -8,8 +8,9 @@
 
 - **模型浏览**：调用 Hugging Face `/api/models` 的全部搜索字段——关键词 `search`、作者 `author`、任务 `pipeline_tag`、库 `library`、语言 `language`、标签 `filter`、参数量 `num_parameters`、训练数据集 `trained_dataset`、应用 `apps`、`gated`、`inference`、排序 `sort/direction`；卡片网格展示作者、点赞、下载量、更新时间、标签与 GGUF 标记；点击卡片弹出详情层（模型卡摘要、文件列表及大小、GGUF 文件元数据）；本地下载目录命中的模型标记「已下载」，正在下载的标记「下载中」。
 - **下载管理**：查看所有下载任务、实时进度条、速度、ETA、当前文件与文件计数；支持暂停 / 继续 / 取消 / 重试 / 删除 / 清除已完成；断点续传；并发上限与限速在设置中调整后即时生效。
-- **本地模型管理**：扫描下载目录中的模型，展示大小、完成时间、文件完整性（缺失 / 大小不符标记）、GGUF 量化类型与参数量；可打开目录、复制路径、查看详情、删除模型。
-- **设置**：HF 镜像地址（默认 `https://hf-mirror.com`，留空使用官方 `https://huggingface.co`）、模型下载目录（默认 HF 默认缓存目录 `HF_HUB_CACHE`）、并发下载数量（默认 1，范围 1–8）、下载速度限制（默认不限，KB/s）、代理（协议、IP 地址、端口三项分开填写；支持 HTTP/HTTPS 与 SOCKS：`socks5`、`socks5h`、`socks4`、`socks4a`，IP 栏可填 `user:pass@host`）、HF Token（密文输入，可切换显示；用于 Hub API 与下载请求的 `Authorization: Bearer` 鉴权，留空时回退到环境变量 `HF_TOKEN` 或 HF CLI 已登录 token）、主题（暗色 / 亮色）、显示语言（简体中文 / English）。设置保存到程序同目录的 `settings.json`。
+- **本地模型管理**：扫描下载目录中的模型，展示大小、完成时间、文件完整性（缺失 / 大小不符标记）、GGUF 量化类型与参数量；可打开目录、复制路径、查看详情、删除模型；本地模型卡片操作行仅常驻「详情」与「运行模型」/「停止运行」，打开目录、复制路径与删除折叠进「更多操作」弹出菜单——鼠标移入展开图标约 140ms 后自动弹出，移入菜单保持显示，离开后关闭，点击图标也可切换；卡片等宽可收缩，窄屏自动降为单列，避免模型卡片被裁剪。卡片可直接选择推理引擎、模型文件与运行参数启动模型，运行时卡片显示运行标记与「关闭模型运行」按钮；同一模型的多任务批次还会在运行标记上显示任务进度（如「运行中 2/5」）。
+- **推理引擎**：可扩展的引擎适配器架构，首期支持 `llama.cpp` 的 `llama serve`（由 `llama` 可执行文件服务子命令提供的 OpenAI 兼容 HTTP 服务）与 `llama-tts`（文本转语音输出 WAV）两种模式。在本地模型卡片点击「运行」，选择引擎、模式、GGUF 文件并设置 `-ngl`、上下文长度、线程数、设备、监听地址/端口（`llama serve`）或提示词、输出文件、说话人文件（`llama-tts`）及额外参数；「运行参数」卡片最大高度为 400px，内容超出时在卡片内部纵向滚动（引擎/模型区与底部按钮保持固定），避免对话框高度超出屏幕；使用 `llama.cpp` 时，程序调用 `llama` 同目录的 `llama-cli --list-devices` 获取可用设备列表作为选项，选中后以 `--device <设备>` 传给 `llama`/`llama-tts`，未选择时不传 `--device`，设备列表获取失败时仅在设备栏提示且不影响默认运行；`llama-tts` 的提示词输入框为五行文本高度，并提供默认关闭的「多行拆分」开关：开启时先去除首尾空白并把连续换行合并为单换行，再按行拆分为多个合成任务，每个任务独立运行并写入各自日志，输出文件名在扩展名前插入从 1 开始的序号（如 `voice_1.wav`、`voice_2.wav`）；关闭时使用完整文本合成且输出文件名不变；选择主模型文件后会自动匹配同目录下的 mmproj 多模态投影文件并选中，也可手动改选、浏览其他文件或选择不使用（不使用时不传 `--mmproj`）；运行日志写入程序同级 `logs/` 目录。侧边栏「模型运行状态」面板实时展示运行状态、模型、引擎/模式、监听端口（或输出文件名）与日志路径，并可一键关闭对应运行；同一批次的多个任务会合并为一张模型任务卡，显示进度条与「已完成/总数」，卡片上的关闭按钮会停止整批任务，全部结束后卡片自动消失。
+- **设置**：HF 镜像地址（默认 `https://hf-mirror.com`，留空使用官方 `https://huggingface.co`）、模型下载目录（默认 HF 默认缓存目录 `HF_HUB_CACHE`）、并发下载数量（默认 1，范围 1–8）、下载速度限制（默认不限，KB/s）、代理（协议、IP 地址、端口三项分开填写；支持 HTTP/HTTPS 与 SOCKS：`socks5`、`socks5h`、`socks4`、`socks4a`，IP 栏可填 `user:pass@host`）、HF Token（密文输入，可切换显示；用于 Hub API 与下载请求的 `Authorization: Bearer` 鉴权，留空时回退到环境变量 `HF_TOKEN` 或 HF CLI 已登录 token）、默认推理引擎与各引擎可执行文件路径（`llama` / `llama-tts`；`llama` 可执行文件用于 `llama serve`，路径可填可执行文件或所在目录，留空时依次在程序目录与 `PATH` 中查找）、主题（暗色 / 亮色）、显示语言（简体中文 / English）。设置保存到程序同目录的 `settings.json`。
 - **多语言**：语言文件位于程序同目录 `locale/`（`zh_CN.json`、`en_US.json`），首次运行从内置资源复制；切换语言即时刷新界面，支持手动重新加载语言文件。
 - **GGUF 小工具**：纯 Python 解析 GGUF 文件头（无需 gguf 包），读取架构、量化类型（文件级 `general.file_type` 或由张量类型推断）、参数量（`general.size_label` 或按张量维度累加）、上下文长度等；远程文件通过 HTTP Range 只拉取文件头（先 256 KB，必要时 8 MB）；本地文件带缓存。
 
@@ -28,6 +29,7 @@ uv run python -m hf_model_manager
 - `settings.json`：设置；
 - `locale/zh_CN.json`、`locale/en_US.json`：语言文件；
 - `downloads.json`：下载任务状态（重启后未完成任务保留为暂停，可继续）；
+- `logs/`：模型运行日志（首次启动推理引擎时创建，文件名形如 `inference_YYYYmmdd_HHMMSS_<模型名>_<运行ID>.log`，包含启动头信息与引擎标准输出/错误）；
 - 下载目录中每个模型下的 `.hf-model-manager.json`：模型清单与完成信息。
 
 ## 使用说明
@@ -35,6 +37,7 @@ uv run python -m hf_model_manager
 - 浏览页按 `Ctrl+1`，下载页 `Ctrl+2`，本地模型 `Ctrl+3`，设置 `Ctrl+4`。
 - 浏览页筛选面板包含 API 支持的所有检索字段；顶部快捷筛选为 全部 / GGUF / transformers / safetensors。
 - 设置页修改镜像、代理、HF Token、并发、限速、主题、语言后点「保存」立即生效（切换主题会重建窗口并保留当前位置与窗口大小）；修改下载目录后本地模型页会自动刷新。
+- 运行模型：在本地模型卡片点「运行」，确认引擎可执行文件路径已配置并选择 GGUF 文件与参数；启动后侧边栏出现运行卡片，本地卡片显示「运行中」标记。点击侧边栏或卡片上的停止按钮均可关闭运行（先尝试终止进程，超时后强制结束）。模型异常退出会在本地卡片与侧边栏面板中提示，详情见 `logs/` 下对应日志。
 - 语言文件可直接编辑后点设置页「重新加载语言文件」。
 
 ## 架构设计
@@ -50,15 +53,21 @@ src/hf_model_manager/
     download.py     DownloadManager：任务队列、线程池、Range 断点续传、限速、进度快照与持久化
     gguf.py         GGUF 头部解析与量化/参数量推断（流式）
     local_models.py 本地模型扫描、清单校验、GGUF 缓存与删除
+    inference/
+      base.py       EngineAdapter 抽象、EngineMode、RunSpec、LaunchPlan 与引擎注册表
+      llama_cpp.py  llama.cpp 适配器（llama serve / llama-tts 可执行文件解析、设备列表与命令构建）
+      manager.py    InferenceManager：启动/停止子进程、端口分配、日志重定向、状态快照与事件
   ui/
     theme.py        颜色 token 与全局 QSS（跨平台字体栈）
     icons.py        QPainter 矢量图标与应用 Logo
     widgets/        自定义控件：开关、下拉框、进度条、Toast、详情弹层、确认/输入弹层等
     pages/          browse / downloads / local / settings 四个页面与公共卡片网格、空状态等
+    run_dialog.py   运行模型对话框（引擎/模式/模型文件/运行参数）
+    run_panel.py    侧边栏模型运行状态面板
     main_window.py  侧边栏导航、页面栈、事件桥接、快捷键
     context.py      共享应用上下文与系统文件管理器/浏览器打开
   resources/locale/ 内置语言资源
-tests/              84 项 pytest 测试（config / gguf / local_models / hub / download / i18n / UI 主题切换）
+tests/              149 项 pytest 测试（config / gguf / local_models / hub / download / inference / mmproj 匹配 / 设备列表与 --device / TTS 多行拆分 / 多任务进度聚合 / i18n / UI 主题切换、Toast 圆角、模态框自适应高度、推理界面、tooltip 与本地卡片操作折叠）
 scripts/build.py    Nuitka 单文件构建脚本
 scripts/ui_preview.py 离屏界面截图脚本
 main.py             Nuitka 与命令行入口
@@ -76,6 +85,14 @@ main.py             Nuitka 与命令行入口
 - 任务与进度持久化到 `downloads.json`，重启后从 `.incomplete` 恢复已下载字节数；
 - 失败重试：网络/5xx/限流等可重试错误最多 3 次；401/403/404 等直接失败并提示。
 
+### 推理引擎
+
+- 适配器接口位于 `core/inference/base.py`：实现 `EngineAdapter.modes()`（模式列表）、`resolve_executable(settings, mode, app_dir)`（定位可执行文件）与 `prepare(spec, settings, app_dir)`（校验参数并返回 `LaunchPlan`，包含命令行、工作目录、监听地址/端口、日志路径），调用 `register_engine()` 注册后即出现在运行对话框与设置页，无需修改管理器或界面；
+- `InferenceManager` 统一管理子进程：启动时创建日志文件并把引擎的 stdout/stderr 直接重定向到其中，记录 PID、命令行、引擎/模式、监听地址与端口；进程退出后状态转为 `completed`（退出码 0）、`failed`（非零退出，记录退出码）或 `stopped`（用户主动停止）；
+- `llama serve` 模式使用设置中的 `llama` 可执行文件，默认以 `llama serve -m <模型> --host 127.0.0.1 --port <端口> -c <上下文> -ngl <层数>` 启动，端口会自动避开正在运行的实例；`llama-tts` 模式以 `llama-tts -m <模型> -p <提示词> --output <输出文件> -ngl <层数>` 运行，输出路径相对值按模型目录解析并自动创建父目录；通过 `llama` 同目录的 `llama-cli --list-devices` 解析可用设备（如 `CUDA0`、`CPU`）作为「设备（--device）」选项，选中后在模型/mmproj 参数之后追加 `--device <设备>`，未选择时不追加；线程数大于 0 时追加 `-t`，额外参数原样追加在末尾；开启多行拆分时，对话框先对全部任务做预校验再逐个启动；若后续任务启动失败，已启动的任务会被停止；同一批次的任务共享 `batch_id` 并记录序号与总数（日志中写入 `任务: i/N`），快照层按批次聚合进度供侧边栏与本地卡片展示；
+- 多模态模型需要 mmproj 时，运行对话框会列出模型文件同目录下所有名称包含 `mmproj` 的 `.gguf` 文件，并按与主模型文件名的词元重合度排序预选最佳匹配（例如 `Qwen2.5-VL-7B` 优先匹配 `mmproj-Qwen2.5-VL-7B-F16.gguf`）；`RunSpec.mmproj_path` 非空时适配器校验文件存在，并在 `-m <模型>` 之后追加 `--mmproj <绝对路径>`（相对路径按模型目录解析），server 与 tts 两种模式均适用；未选择或路径为空白时不追加该参数；
+- 程序退出或关闭主窗口时会停止全部运行中的模型并等待子进程结束。
+
 ### 线程模型
 
 - `DownloadManager` 内部有调度线程、监控线程（采样速度、发 tick、写状态）和任务线程；
@@ -88,7 +105,7 @@ main.py             Nuitka 与命令行入口
 uv run pytest -q
 ```
 
-共 84 项测试，使用本地 `ThreadingHTTPServer` 模拟文件服务器与 Hub，不依赖外网；UI 测试在 offscreen 平台下运行。
+共 149 项测试，使用本地 `ThreadingHTTPServer` 模拟文件服务器与 Hub，不依赖外网；推理测试使用可控的假子进程验证启动、停止、日志与失败状态，并覆盖 `llama serve` 子命令与 `llama` 可执行文件解析、设置项标签、`llama-cli --list-devices` 输出解析/调用与失败提示、`--device` 按需透传，mmproj 文件识别、自动匹配排序与 `--mmproj` 参数构建，`llama-tts` 多行拆分的空白归一化、输出编号命名、五行输入高度与多任务启动，以及批次元数据、进度聚合与整批停止；UI 测试在 offscreen 平台下运行，并覆盖 Toast 圆角矩形、运行模型对话框在模式切换、错误提示显隐后的高度自适应，以及设备下拉框的选项填充、默认不选择和选择后启动参数；本地卡片测试覆盖操作折叠菜单、悬停移入菜单保持与离开关闭、双主题弹层着色，以及两列/单列响应式宽度和防裁剪；运行对话框测试覆盖参数卡片 400px 高度上限、内容超高时内部滚动、llama serve 与 llama-tts 切换后的高度收缩复位。
 
 ## 构建单文件
 
@@ -142,3 +159,5 @@ git push origin v0.1.0
 - 浏览搜索在 `hf-mirror.com` 等镜像上依赖镜像对 `/api/models` 的实现，若镜像不支持某些参数可能返回空结果；
 - 远程仓库的 `.gguf` 元数据解析只读取文件头；个别 GGUF 超大元数据（如巨大分词表）在 8 MB 内无法拿到全部字段时会显示未知并给出提示，本地文件不受此限制；
 - `gated`（需授权）模型下载会返回 401/403 并在下载页显示鉴权错误，需先在 Hugging Face 网站接受协议，并在设置页填写 HF Token（留空时读取环境变量 `HF_TOKEN` 或 `huggingface_hub` 的登录状态）。
+- 推理引擎可执行文件需自行准备（如 llama.cpp 官方发布的 `llama`（通过 `llama serve` 启动服务）/ `llama-tts`），程序不随包分发；不同版本 llama.cpp 的参数可能有差异，可在运行对话框的「额外参数」中补充。
+- 运行中/停止中删除本地模型可能造成引擎读取失败，建议先在侧边栏关闭对应运行再删除模型。

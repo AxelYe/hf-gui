@@ -1,12 +1,14 @@
 """Local model management page."""
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from ...core.download import EVENT_STRUCTURE
+from ...core.inference import ACTIVE_STATUSES as RUN_ACTIVE, EVENT_INFERENCE, group_runs
 from ...core.local_models import (
     LocalModel, delete_local_model, read_gguf_cached, scan_local_models,
 )
@@ -14,13 +16,17 @@ from .. import icons
 from ..async_utils import run_async
 from ..context import AppContext, open_local_path
 from ..fmt import format_bytes, format_timestamp
-from ..theme import C
-from ..widgets import Avatar, ConfirmDialog, ElidedLabel, IconButton, Pill, SurfaceCard
+from ..run_dialog import RunModelDialog
+from ..theme import C, RADIUS_LG, RADIUS_MD
+from ..widgets import ActionMenu, Avatar, ConfirmDialog, ElidedLabel, IconButton, Pill, SurfaceCard
 from .common import CardGrid, EmptyState, PageHeader, ScrollColumn, hline, make_button
 
 
-def _badges_for(model: LocalModel, tr) -> list[tuple[str, str]]:
+def _badges_for(model: LocalModel, tr, run=None) -> list[tuple[str, str]]:
     badges: list[tuple[str, str]] = []
+    if run is not None and run.status in RUN_ACTIVE:
+        text = tr("local.badge.running") if run.status == "running" else tr(f"runpanel.status.{run.status}")
+        badges.append((text, "ok" if run.status == "running" else "warn"))
     if model.valid:
         badges.append((tr("local.badge.valid"), "ok"))
     if model.missing:
@@ -36,10 +42,14 @@ class LocalModelCard(SurfaceCard):
     """Row card describing one downloaded model."""
 
     def __init__(self, ctx: AppContext, model: LocalModel, on_details, on_delete, on_open,
-                 on_copy, parent: QWidget | None = None):
-        super().__init__(parent, radius=14, hoverable=True)
+                 on_copy, on_run, on_stop_run, run=None,
+                 progress: tuple[int, int] | None = None,
+                 parent: QWidget | None = None):
+        super().__init__(parent, radius=RADIUS_LG, hoverable=True)
         self.ctx = ctx
         self.model = model
+        self.run = run
+        self.run_progress: tuple[int, int] | None = None
         tr = ctx.tr
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setToolTip(str(model.path))
@@ -58,6 +68,9 @@ class LocalModelCard(SurfaceCard):
         top.addLayout(col, 1)
         badges = QHBoxLayout()
         badges.setSpacing(6)
+        self._run_pill = Pill("", "ok")
+        self._run_pill.hide()
+        badges.addWidget(self._run_pill)
         self._badges: list[Pill] = []
         for text, kind in _badges_for(model, tr):
             pill = Pill(text, kind)
@@ -103,25 +116,143 @@ class LocalModelCard(SurfaceCard):
         root.addSpacing(2)
         actions = QHBoxLayout()
         actions.setSpacing(6)
-        self._buttons: list[tuple] = []
         details_btn = make_button(tr("local.details"), "ghost", "info")
         details_btn.clicked.connect(lambda: on_details(model))
-        open_btn = make_button(tr("local.open_folder"), "secondary", "folder-open")
-        open_btn.clicked.connect(lambda: on_open(model))
-        copy_btn = make_button(tr("local.copy_path"), "ghost", "copy")
-        copy_btn.clicked.connect(lambda: on_copy(model))
-        del_btn = make_button(tr("local.delete"), "danger", "trash")
-        del_btn.clicked.connect(lambda: on_delete(model))
+        run_btn = make_button(tr("local.run"), "primary", "play")
+        run_btn.clicked.connect(lambda: on_run(model))
+        stop_run_btn = make_button(tr("local.stop_run"), "danger", "stop")
+        stop_run_btn.clicked.connect(lambda: on_stop_run(model))
+        more_btn = IconButton("chevron-down", tr("local.more_actions"), 34, 18, C.TEXT_MUTED)
+        more_btn.clicked.connect(self._toggle_actions_menu)
         actions.addWidget(details_btn)
-        actions.addWidget(open_btn)
-        actions.addWidget(copy_btn)
+        actions.addWidget(run_btn)
+        actions.addWidget(stop_run_btn)
         actions.addStretch(1)
-        actions.addWidget(del_btn)
+        actions.addWidget(more_btn)
         root.addLayout(actions)
         self._details_btn = details_btn
-        self._open_btn = open_btn
-        self._copy_btn = copy_btn
-        self._del_btn = del_btn
+        self._run_btn = run_btn
+        self._stop_btn = stop_run_btn
+        self._more_btn = more_btn
+
+        self._actions_menu = ActionMenu(self)
+        self._open_action = self._add_menu_action("folder-open", tr("local.open_folder"), on_open)
+        self._copy_action = self._add_menu_action("copy", tr("local.copy_path"), on_copy)
+        self._actions_menu.addSeparator()
+        self._delete_action = self._add_menu_action("trash", tr("local.delete"), on_delete)
+        self._actions_menu.aboutToHide.connect(self._on_actions_menu_hidden)
+        self._refresh_menu_icons()
+
+        self._more_btn.installEventFilter(self)
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.setInterval(140)
+        self._hover_timer.timeout.connect(self._on_more_hover_timeout)
+        self._outside_ticks = 0
+        self._auto_close_timer = QTimer(self)
+        self._auto_close_timer.setInterval(150)
+        self._auto_close_timer.timeout.connect(self._check_popup_hover)
+        self.set_run(run, progress)
+
+    def _add_menu_action(self, icon_name: str, text: str, callback):
+        action = self._actions_menu.addAction(text)
+        action.setIcon(icons.icon(icon_name, C.TEXT_MUTED, 15))
+        action.setData(icon_name)
+        action.triggered.connect(lambda _checked=False, fn=callback, m=self.model: fn(m))
+        return action
+
+    def _refresh_menu_icons(self) -> None:
+        for action in (self._open_action, self._copy_action, self._delete_action):
+            icon_name = action.data()
+            color = C.ERR if action is self._delete_action else C.TEXT_MUTED
+            action.setIcon(icons.icon(icon_name, color, 15))
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self._more_btn:
+            if event.type() == QEvent.Enter:
+                if not self._actions_menu.isVisible():
+                    self._hover_timer.start()
+            elif event.type() == QEvent.Leave:
+                self._hover_timer.stop()
+        return super().eventFilter(watched, event)
+
+    def _toggle_actions_menu(self) -> None:
+        if self._actions_menu.isVisible():
+            self._actions_menu.close()
+        else:
+            self._popup_actions_menu(by_hover=False)
+
+    def _popup_actions_menu(self, by_hover: bool) -> None:
+        if self._actions_menu.isVisible():
+            return
+        self._hover_timer.stop()
+        self._refresh_menu_icons()
+        self._actions_menu.popup_for(self._more_btn)
+        self._more_btn.set_icon_name("chevron-up")
+        self._outside_ticks = 0
+        if by_hover:
+            self._auto_close_timer.start()
+        else:
+            self._auto_close_timer.stop()
+
+    def _on_more_hover_timeout(self) -> None:
+        self._popup_actions_menu(by_hover=True)
+
+    def _check_popup_hover(self) -> None:
+        menu = self._actions_menu
+        if not menu.isVisible():
+            self._auto_close_timer.stop()
+            return
+        cursor = QCursor.pos()
+        in_more = self._more_btn.rect().contains(self._more_btn.mapFromGlobal(cursor))
+        menu_rect = QRect(menu.mapToGlobal(QPoint(0, 0)), menu.size()).adjusted(-4, -4, 4, 4)
+        if in_more or menu_rect.contains(cursor):
+            self._outside_ticks = 0
+            return
+        self._outside_ticks += 1
+        if self._outside_ticks >= 3:
+            self._outside_ticks = 0
+            menu.close()
+
+    def _on_actions_menu_hidden(self) -> None:
+        self._hover_timer.stop()
+        self._auto_close_timer.stop()
+        self._outside_ticks = 0
+        self._more_btn.set_icon_name("chevron-down")
+
+    def set_run(self, run, progress: tuple[int, int] | None = None) -> None:
+        """Reflect the active inference run (or its absence) on this card."""
+        self.run = run
+        self.run_progress = progress if progress and progress[1] > 1 else None
+        active = run is not None and run.status in RUN_ACTIVE
+        if active:
+            if run.status == "running":
+                if self.run_progress:
+                    self._run_pill.set_content(
+                        self.ctx.tr(
+                            "local.badge.running_progress",
+                            done=self.run_progress[0], total=self.run_progress[1],
+                        ),
+                        "ok",
+                    )
+                else:
+                    self._run_pill.set_content(self.ctx.tr("local.badge.running"), "ok")
+            else:
+                status_text = self.ctx.tr(f"runpanel.status.{run.status}")
+                if self.run_progress:
+                    status_text = self.ctx.tr(
+                        "local.badge.status_progress", status=status_text,
+                        done=self.run_progress[0], total=self.run_progress[1],
+                    )
+                self._run_pill.set_content(status_text, "warn")
+            self._run_pill.show()
+            self._run_btn.hide()
+            self._stop_btn.show()
+            self._stop_btn.setEnabled(run.status != "stopping")
+        else:
+            self._run_pill.hide()
+            self._run_btn.show()
+            self._stop_btn.hide()
 
     def _set_gguf(self, pill: Pill, info) -> None:
         tr = self.ctx.tr
@@ -150,9 +281,14 @@ class LocalModelCard(SurfaceCard):
     def retranslate(self) -> None:
         tr = self.ctx.tr
         self._details_btn.setText(tr("local.details"))
-        self._open_btn.setText(tr("local.open_folder"))
-        self._copy_btn.setText(tr("local.copy_path"))
-        self._del_btn.setText(tr("local.delete"))
+        self._run_btn.setText(tr("local.run"))
+        self._stop_btn.setText(tr("local.stop_run"))
+        self._more_btn.set_tooltip(tr("local.more_actions"))
+        self._open_action.setText(tr("local.open_folder"))
+        self._copy_action.setText(tr("local.copy_path"))
+        self._delete_action.setText(tr("local.delete"))
+        self._refresh_menu_icons()
+        self.set_run(self.run, self.run_progress)
 
 
 class LocalDetailDialog(QDialog):
@@ -205,7 +341,7 @@ class LocalDetailDialog(QDialog):
             title.setObjectName("sectionTitle")
             body.addWidget(title)
             for filename in gguf_names:
-                box = SurfaceCard(radius=12, base=C.SURFACE, border=C.BORDER)
+                box = SurfaceCard(radius=RADIUS_MD, base=C.SURFACE, border=C.BORDER)
                 lay = QVBoxLayout(box)
                 lay.setContentsMargins(14, 10, 14, 10)
                 lay.setSpacing(4)
@@ -235,7 +371,7 @@ class LocalDetailDialog(QDialog):
         files_title = QLabel(tr("local.files_title"))
         files_title.setObjectName("sectionTitle")
         body.addWidget(files_title)
-        files_box = SurfaceCard(radius=12, base=C.SURFACE, border=C.BORDER)
+        files_box = SurfaceCard(radius=RADIUS_MD, base=C.SURFACE, border=C.BORDER)
         files_lay = QVBoxLayout(files_box)
         files_lay.setContentsMargins(14, 8, 14, 8)
         files_lay.setSpacing(0)
@@ -299,6 +435,8 @@ class LocalPage(QWidget):
         self.ctx = ctx
         self._models: list[LocalModel] = []
         self._cards: list[LocalModelCard] = []
+        self._runs: dict[str, object] = {}
+        self._run_progress: dict[str, tuple[int, int]] = {}
         self._scanning = False
         self._scan_generation = 0
         self._detail_dialog: LocalDetailDialog | None = None
@@ -306,6 +444,7 @@ class LocalPage(QWidget):
         self._rescan_timer.setSingleShot(True)
         self._rescan_timer.setInterval(800)
         self._rescan_timer.timeout.connect(self._rescan)
+        self._sync_runs()
         self._build()
         QTimer.singleShot(0, self._rescan)
 
@@ -321,7 +460,7 @@ class LocalPage(QWidget):
         self.header.add_action(self.refresh_btn)
         root.addWidget(self.header)
 
-        dir_card = SurfaceCard(radius=12, base=C.SURFACE, border=C.BORDER)
+        dir_card = SurfaceCard(radius=RADIUS_MD, base=C.SURFACE, border=C.BORDER)
         dir_lay = QHBoxLayout(dir_card)
         dir_lay.setContentsMargins(14, 8, 10, 8)
         dir_lay.setSpacing(10)
@@ -410,7 +549,9 @@ class LocalPage(QWidget):
         for model in visible:
             card = LocalModelCard(
                 self.ctx, model, self._show_details, self._confirm_delete,
-                self._open_model_folder, self._copy_path,
+                self._open_model_folder, self._copy_path, self._run_model,
+                self._stop_model, run=self._runs.get(model.repo_id),
+                progress=self._run_progress.get(model.repo_id),
             )
             cards.append(card)
         self._cards = cards
@@ -445,6 +586,26 @@ class LocalPage(QWidget):
         if clipboard is not None:
             clipboard.setText(str(model.path))
         self.ctx.toast(self.ctx.tr("common.copied"), "info")
+
+    def _run_model(self, model: LocalModel) -> None:
+        tr = self.ctx.tr
+        if self.ctx.inference is None:
+            self.ctx.toast(tr("run.error", detail="inference manager unavailable"), "err")
+            return
+        if not model.gguf_files:
+            self.ctx.toast(tr("run.no_gguf"), "err")
+            return
+        dialog = RunModelDialog(self.ctx, model, parent=self.ctx.window or self)
+        if dialog.exec() == QDialog.Accepted and dialog.started_run is not None:
+            self.ctx.toast(tr("run.started", name=model.name or model.repo_id), "ok")
+
+    def _stop_model(self, model: LocalModel) -> None:
+        manager = self.ctx.inference
+        if manager is None:
+            return
+        for snap in manager.runs_for_model(model.repo_id):
+            if snap.status in RUN_ACTIVE:
+                manager.stop(snap.run_id)
 
     def _show_details(self, model: LocalModel) -> None:
         dialog = LocalDetailDialog(self.ctx, model, parent=self.ctx.window or self)
@@ -485,11 +646,44 @@ class LocalPage(QWidget):
 
     # ------------------------------------------------------------- interface
     def on_manager_event(self, event: str, payload) -> None:
-        if event == EVENT_STRUCTURE:
+        if event == EVENT_INFERENCE:
+            self._store_runs(payload or ())
+            for card in self._cards:
+                card.set_run(
+                    self._runs.get(card.model.repo_id),
+                    self._run_progress.get(card.model.repo_id),
+                )
+        elif event == EVENT_STRUCTURE:
             self._rescan_timer.start()
 
     def on_show(self) -> None:
+        self._sync_runs()
+        for card in self._cards:
+            card.set_run(
+                self._runs.get(card.model.repo_id),
+                self._run_progress.get(card.model.repo_id),
+            )
         self._rescan()
+
+    def _store_runs(self, snapshots) -> None:
+        latest: dict[str, tuple[float, object, tuple[int, int] | None]] = {}
+        for group in group_runs(snapshots):
+            if not group.active:
+                continue
+            stamp = max(run.created_at for run in group.active)
+            progress = (group.done, group.total) if group.is_batch else None
+            for model_id in {run.model_id for run in group.active}:
+                current = latest.get(model_id)
+                if current is None or stamp >= current[0]:
+                    latest[model_id] = (stamp, group.lead, progress)
+        self._runs = {model_id: item[1] for model_id, item in latest.items()}
+        self._run_progress = {
+            model_id: item[2] for model_id, item in latest.items() if item[2]
+        }
+
+    def _sync_runs(self) -> None:
+        manager = self.ctx.inference
+        self._store_runs(manager.snapshot() if manager is not None else ())
 
     def on_settings_changed(self) -> None:
         self._rescan()

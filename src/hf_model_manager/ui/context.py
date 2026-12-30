@@ -14,6 +14,7 @@ from PySide6.QtGui import QDesktopServices
 from ..config import Settings, SettingsStore
 from ..core.download import DownloadManager
 from ..core.hub import HubService
+from ..core.inference import InferenceManager
 from ..i18n import Translator
 
 
@@ -54,6 +55,7 @@ class AppContext:
     manager: DownloadManager
     store: SettingsStore
     i18n: Translator
+    inference: InferenceManager | None = None
     window: object | None = None
     toast: Callable[[str, str], None] = lambda text, kind="info": None
     navigate: Callable[[str], None] = lambda page: None

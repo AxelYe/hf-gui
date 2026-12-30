@@ -10,7 +10,7 @@ from ...core.download import EVENT_STRUCTURE, EVENT_TICK
 from .. import icons
 from ..context import AppContext, open_local_path
 from ..fmt import format_bytes, format_duration, format_speed
-from ..theme import C
+from ..theme import C, RADIUS_LG
 from ..widgets import (
     ConfirmDialog, ElidedLabel, IconButton, Pill, ProgressBar, StatCard, SurfaceCard,
 )
@@ -48,7 +48,7 @@ class TaskRow(SurfaceCard):
     """One download task with live progress, stats and contextual actions."""
 
     def __init__(self, ctx: AppContext, task, on_action, parent: QWidget | None = None):
-        super().__init__(parent, radius=14, hoverable=True)
+        super().__init__(parent, radius=RADIUS_LG, hoverable=True)
         self.ctx = ctx
         self.task = task
         self._on_action = on_action

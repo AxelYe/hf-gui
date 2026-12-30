@@ -15,9 +15,9 @@ from . import icons
 from .async_utils import run_async
 from .context import AppContext, open_local_path, open_url
 from .fmt import format_count, format_date
-from .theme import C, mix, rgba
+from .theme import C, RADIUS_LG, RADIUS_SM, mix, rgba
 from .widgets import (Avatar, CheckBox, ElidedLabel, IconButton, Pill, Spinner,
-                      SurfaceCard, ToggleSwitch, restyle)
+                      SurfaceCard, ToggleSwitch, make_button)
 
 
 class FileRow(QWidget):
@@ -98,11 +98,11 @@ class FileRow(QWidget):
         if self._checked:
             p.setPen(Qt.NoPen)
             p.setBrush(mix(C.SURFACE_2, C.ACCENT, 0.08 if self._hover else 0.045))
-            p.drawRoundedRect(r, 9, 9)
+            p.drawRoundedRect(r, RADIUS_SM, RADIUS_SM)
         elif self._hover:
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(C.SURFACE_2))
-            p.drawRoundedRect(r, 9, 9)
+            p.drawRoundedRect(r, RADIUS_SM, RADIUS_SM)
         p.end()
 
 
@@ -118,7 +118,7 @@ class TabButton(QPushButton):
         self.setStyleSheet(
             f"QPushButton {{ background: {rgba(C.ACCENT, 0.16) if active else 'transparent'};"
             f" color: {C.ACCENT if active else C.TEXT_MUTED}; font-weight: {600 if active else 500};"
-            f" border: none; border-radius: 9px; padding: 7px 16px; }}"
+            f" border: none; border-radius: {RADIUS_SM}px; padding: 7px 16px; }}"
             f"QPushButton:hover {{ color: {C.TEXT}; background: {rgba(C.ACCENT, 0.10)}; }}"
         )
 
@@ -207,24 +207,21 @@ class ModelDetailDialog(QDialog):
 
         actions = QHBoxLayout()
         actions.setSpacing(10)
-        self._btn_download = QPushButton(tr("detail.download"))
-        self._btn_download.setCursor(Qt.PointingHandCursor)
-        self._btn_download.setIcon(icons.icon("download", "#FFFFFF", 17))
-        self._btn_download.setIconSize(QSize(17, 17))
+        self._btn_download = make_button(
+            tr("detail.download"), "primary", "download", small=False,
+        )
         self._btn_download.clicked.connect(self._download)
         actions.addWidget(self._btn_download)
-        self._btn_folder = QPushButton(tr("detail.open_folder"))
-        self._btn_folder.setProperty("variant", "secondary")
-        self._btn_folder.setCursor(Qt.PointingHandCursor)
-        self._btn_folder.setIcon(icons.icon("folder-open", C.TEXT, 17))
-        self._btn_folder.setIconSize(QSize(17, 17))
+        self._btn_folder = make_button(
+            tr("detail.open_folder"), "secondary", "folder-open", small=False,
+        )
         self._btn_folder.clicked.connect(self._open_folder)
         actions.addWidget(self._btn_folder)
         actions.addStretch(1)
         root.addLayout(actions)
 
         # stats row
-        stats_card = SurfaceCard(self, radius=12, base=C.SURFACE, border=C.BORDER)
+        stats_card = SurfaceCard(self, radius=RADIUS_LG, base=C.SURFACE, border=C.BORDER)
         stats = QHBoxLayout(stats_card)
         stats.setContentsMargins(18, 12, 18, 12)
         stats.setSpacing(8)
@@ -332,7 +329,6 @@ class ModelDetailDialog(QDialog):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setFrameShape(QFrame.NoFrame)
         holder = QWidget()
-        holder.setStyleSheet("background: transparent;")
         v = QVBoxLayout(holder)
         v.setContentsMargins(0, 0, 6, 0)
         v.setSpacing(2)
@@ -449,21 +445,20 @@ class ModelDetailDialog(QDialog):
         if self._active:
             self._btn_download.setEnabled(False)
             self._btn_download.setText(tr("detail.downloading"))
-            self._btn_download.setProperty("variant", "primary")
+            self._btn_download.set_variant("primary")
         elif self._downloaded:
             self._btn_download.setEnabled(bool(selected))
             self._btn_download.setText(tr("detail.redownload"))
-            self._btn_download.setProperty("variant", "secondary")
-            self._btn_download.setIcon(icons.icon("retry", C.TEXT, 17))
+            self._btn_download.set_variant("secondary")
+            self._btn_download.set_icon_name("retry")
         else:
             self._btn_download.setEnabled(bool(selected))
             self._btn_download.setText(
                 tr("detail.download_selected", count=len(selected), size=format_bytes(total)) if total
                 else tr("detail.download", )
             )
-            self._btn_download.setProperty("variant", "primary")
-            self._btn_download.setIcon(icons.icon("download", "#FFFFFF", 17))
-        restyle(self._btn_download)
+            self._btn_download.set_variant("primary")
+            self._btn_download.set_icon_name("download")
         if hasattr(self, "_selected_label"):
             self._selected_label.setText(
                 tr("detail.selected", count=len(selected), size=format_bytes(total))
