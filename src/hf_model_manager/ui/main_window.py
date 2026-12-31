@@ -19,6 +19,7 @@ from . import icons
 from .close_behavior import WindowCloseHandler
 from .context import AppContext
 from .pages.browse import BrowsePage
+from .pages.docs import DocsPage
 from .pages.downloads import DownloadsPage
 from .pages.local import LocalPage
 from .pages.settings import SettingsPage
@@ -27,8 +28,12 @@ from .theme import C, RADIUS_MD, apply_theme, current_theme, qcolor
 from .tray import SystemTray
 from .widgets import FadeStack, ToastHost
 
-NAV_ORDER = ("browse", "downloads", "local", "settings")
-NAV_ICONS = {"browse": "browse", "downloads": "download", "local": "folder", "settings": "settings"}
+NAV_ORDER = ("browse", "downloads", "local", "docs", "settings")
+NAV_ICONS = {
+    "browse": "browse", "downloads": "download", "local": "folder",
+    "docs": "book", "settings": "settings",
+}
+SHORTCUT_ORDER = ("browse", "downloads", "local", "settings", "docs")
 
 
 class ManagerBridge(QObject):
@@ -315,9 +320,11 @@ class MainWindow(QMainWindow):
         self.browse_page = BrowsePage(ctx)
         self.downloads_page = DownloadsPage(ctx)
         self.local_page = LocalPage(ctx)
+        self.docs_page = DocsPage(ctx)
         self.settings_page = SettingsPage(ctx)
         for index, page in enumerate((
-            self.browse_page, self.downloads_page, self.local_page, self.settings_page,
+            self.browse_page, self.downloads_page, self.local_page, self.docs_page,
+            self.settings_page,
         )):
             self.stack.add_page(index, page)
             self._pages.append(page)
@@ -337,7 +344,7 @@ class MainWindow(QMainWindow):
         self.settings_page.settingsApplied.connect(self._on_settings_applied)
 
         self._shortcuts: list[QShortcut] = []
-        for index, key in enumerate(NAV_ORDER):
+        for index, key in enumerate(SHORTCUT_ORDER):
             sc = QShortcut(QKeySequence(f"Ctrl+{index + 1}"), self)
             sc.activated.connect(lambda k=key: self.navigate(k))
             self._shortcuts.append(sc)

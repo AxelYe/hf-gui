@@ -19,6 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC_LOCALE = ROOT / 'src' / 'hf_model_manager' / 'resources' / 'locale'
+SRC_DOCS = ROOT / 'src' / 'hf_model_manager' / 'resources' / 'docs'
 ENTRY = ROOT / 'main.py'
 BUILD_DIR = ROOT / 'build' / 'nuitka'
 DIST_DIR = ROOT / 'dist'
@@ -154,6 +155,8 @@ def build_command(*, jobs: int, debug: bool, icon: Path | None, force_accept_gcc
         '--include-module=urllib3.contrib.socks',
         f'--include-data-dir={SRC_LOCALE}=hf_model_manager/resources/locale',
         f'--include-data-dir={SRC_LOCALE}=locale',
+        f'--include-data-dir={SRC_DOCS}=hf_model_manager/resources/docs',
+        f'--include-data-dir={SRC_DOCS}=docs',
         f'--company-name={COMPANY}',
         f'--product-name={APP_NAME}',
         f'--file-description={APP_NAME} - Hugging Face model download manager',
@@ -185,6 +188,9 @@ def main() -> int:
 
     if not SRC_LOCALE.is_dir():
         print(f'locale resources not found: {SRC_LOCALE}', file=sys.stderr)
+        return 1
+    if not SRC_DOCS.is_dir():
+        print(f'documentation resources not found: {SRC_DOCS}', file=sys.stderr)
         return 1
     if not ENTRY.is_file():
         print(f'entry script not found: {ENTRY}', file=sys.stderr)

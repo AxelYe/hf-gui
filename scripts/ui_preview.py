@@ -413,6 +413,15 @@ def run() -> None:
             scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
             pump(0.3)
             shot("settings_bottom")
+        win.navigate("docs")
+        pump(0.5)
+        shot("docs")
+        if win.docs_page.tree.topLevelItemCount() > 1:
+            api_doc = win.docs_page.tree.topLevelItem(1)
+            if api_doc.childCount() > 0:
+                win.docs_page.tree.setCurrentItem(api_doc.child(0))
+                pump(0.4)
+                shot("docs_api")
         win.navigate("browse")
         pump(0.3)
         win.browse_page.filter_btn.setChecked(True)

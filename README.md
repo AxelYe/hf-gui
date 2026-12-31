@@ -1,6 +1,6 @@
 # HF Model Manager
 
-现代风格的 Hugging Face 模型下载管理桌面应用：浏览/搜索模型、查看详情、断点续传下载、管理本地模型、通过推理引擎运行本地 GGUF 模型，并支持 Nuitka 单文件分发。
+现代风格的 Hugging Face 模型下载管理桌面应用：浏览/搜索模型、查看详情、断点续传下载、管理本地模型、通过推理引擎运行本地 GGUF 模型，并内置使用文档（程序使用指南与 llama.cpp serve API 参考），支持 Nuitka 单文件分发。
 
 界面基于 PySide6 自绘（无外部图片资源），内置暗色与亮色现代主题（可在设置中切换），包含淡入、悬停高亮、进度动画、Toast 提示与弹出层详情。
 
@@ -11,6 +11,7 @@
 - **本地模型管理**：扫描下载目录中的模型，展示大小、完成时间、文件完整性（缺失 / 大小不符标记）、GGUF 量化类型与参数量；可打开目录、复制路径、查看详情、删除模型；本地模型卡片操作行仅常驻「详情」与「运行模型」/「停止运行」，打开目录、复制路径与删除折叠进「更多操作」弹出菜单——鼠标移入展开图标约 140ms 后自动弹出，移入菜单保持显示，离开后关闭，点击图标也可切换；卡片等宽可收缩，窄屏自动降为单列，避免模型卡片被裁剪。卡片可直接选择推理引擎、模型文件与运行参数启动模型，运行时卡片显示运行标记与「关闭模型运行」按钮；同一模型的多任务批次还会在运行标记上显示任务进度（如「运行中 2/5」）。
 - **推理引擎**：可扩展的引擎适配器架构，首期支持 `llama.cpp` 的 `llama serve`（由 `llama` 可执行文件服务子命令提供的 OpenAI 兼容 HTTP 服务）与 `llama-tts`（文本转语音输出 WAV）两种模式。在本地模型卡片点击「运行」，选择引擎、模式、GGUF 文件并设置 `-ngl`、上下文长度、线程数、设备、监听地址/端口（`llama serve`）或提示词、输出文件、说话人文件（`llama-tts`）及额外参数；「运行参数」卡片最大高度为 400px，内容超出时在卡片内部纵向滚动（引擎/模型区与底部按钮保持固定），避免对话框高度超出屏幕；使用 `llama.cpp` 时，程序调用 `llama` 同目录的 `llama-cli --list-devices` 获取可用设备列表作为选项，选中后以 `--device <设备>` 传给 `llama`/`llama-tts`，未选择时不传 `--device`，设备列表获取失败时仅在设备栏提示且不影响默认运行；`llama-tts` 的提示词输入框为五行文本高度，并提供默认关闭的「多行拆分」开关：开启时先去除首尾空白并把连续换行合并为单换行，再按行拆分为多个合成任务，每个任务独立运行并写入各自日志，输出文件名在扩展名前插入从 1 开始的序号（如 `voice_1.wav`、`voice_2.wav`）；关闭时使用完整文本合成且输出文件名不变；选择主模型文件后会自动匹配同目录下的 mmproj 多模态投影文件并选中，也可手动改选、浏览其他文件或选择不使用（不使用时不传 `--mmproj`）；运行日志写入程序同级 `logs/` 目录；停止 `llama serve` 运行时，程序会关闭由本次运行启动的 llama 后台服务并释放端口（优先 `llama service stop`，必要时按 PID 终止），启动前已存在的后台服务不会被关闭，多个运行共享同一服务时仅在最后一个运行退出后关闭。侧边栏「模型运行状态」面板实时展示运行状态、模型、引擎/模式、监听端口（或输出文件名）与日志路径，并可一键关闭对应运行；同一批次的多个任务会合并为一张模型任务卡，显示进度条与「已完成/总数」，卡片上的关闭按钮会停止整批任务，全部结束后卡片自动消失。
 - **设置**：HF 镜像地址（默认 `https://hf-mirror.com`，留空使用官方 `https://huggingface.co`）、模型下载目录（默认 HF 默认缓存目录 `HF_HUB_CACHE`）、并发下载数量（默认 1，范围 1–8）、下载速度限制（默认不限，KB/s）、代理（协议、IP 地址、端口三项分开填写；支持 HTTP/HTTPS 与 SOCKS：`socks5`、`socks5h`、`socks4`、`socks4a`，IP 栏可填 `user:pass@host`）、HF Token（密文输入，可切换显示；用于 Hub API 与下载请求的 `Authorization: Bearer` 鉴权，留空时回退到环境变量 `HF_TOKEN` 或 HF CLI 已登录 token）、默认推理引擎与各引擎可执行文件路径（`llama` / `llama-tts`；`llama` 可执行文件用于 `llama serve`，路径可填可执行文件或所在目录，留空时依次在程序目录与 `PATH` 中查找）、主题（暗色 / 亮色）、显示语言（简体中文 / English）。设置保存到程序同目录的 `settings.json`。
+- **使用文档**：侧边栏「使用文档」入口（`Ctrl+5`），以可展开的目录树组织内置文档；当前包含「程序使用文档」与「llama.cpp serve 模式 API 文档」，左侧目录按「文档 → 章节 → 小节」分级，右侧阅读区渲染标题、段落、列表、表格、引用、行内代码与代码块，支持目录跳转与文档内锚点，外部链接用系统浏览器打开；文档资源内置在程序中，随语言切换并支持 `zh_CN` / `en_US`，打包时一并收纳。
 - **多语言**：语言文件位于程序同目录 `locale/`（`zh_CN.json`、`en_US.json`），首次运行从内置资源复制；切换语言即时刷新界面，支持手动重新加载语言文件。
 - **GGUF 小工具**：纯 Python 解析 GGUF 文件头（无需 gguf 包），读取架构、量化类型（文件级 `general.file_type` 或由张量类型推断）、参数量（`general.size_label` 或按张量维度累加）、上下文长度等；远程文件通过 HTTP Range 只拉取文件头（先 256 KB，必要时 8 MB）；本地文件带缓存。
 
@@ -34,8 +35,8 @@ uv run python -m hf_model_manager
 
 ## 使用说明
 
-- llama.cpp `llama serve` 模式 API 文档见 [llama.cpp serve 模式 API 使用文档](docs/llama-cpp-serve-api.md)，涵盖 LLM 对话/补全、多模态、向量与重排、TTS 语音合成、ASR 语音识别（离线转写与实时 WebSocket）、service 模式限制及常见错误排查。
-- 浏览页按 `Ctrl+1`，下载页 `Ctrl+2`，本地模型 `Ctrl+3`，设置 `Ctrl+4`。
+- 程序内置「使用文档」页面（侧边栏书本图标），以目录树组织「程序使用文档」和「llama.cpp serve 模式 API 文档」，涵盖程序各页面操作、运行参数与 API 用法；Markdown 源文档位于 `docs/llama-cpp-serve-api.md`（仓库原文）与内置资源 `src/hf_model_manager/resources/docs/`。
+- 浏览页按 `Ctrl+1`，下载页 `Ctrl+2`，本地模型 `Ctrl+3`，设置 `Ctrl+4`，使用文档 `Ctrl+5`。
 - 浏览页筛选面板包含 API 支持的所有检索字段；顶部快捷筛选为 全部 / GGUF / transformers / safetensors。
 - 设置页修改镜像、代理、HF Token、并发、限速、主题、语言后点「保存」立即生效（切换主题会重建窗口并保留当前位置与窗口大小）；修改下载目录后本地模型页会自动刷新。
 - 运行模型：在本地模型卡片点「运行」，确认引擎可执行文件路径已配置并选择 GGUF 文件与参数；启动后侧边栏出现运行卡片，本地卡片显示「运行中」标记。点击侧边栏或卡片上的停止按钮均可关闭运行（先尝试终止进程，超时后强制结束）。模型异常退出会在本地卡片与侧边栏面板中提示，详情见 `logs/` 下对应日志。
@@ -49,6 +50,7 @@ src/hf_model_manager/
   paths.py          程序目录 / 语言目录 / 设置文件路径（Nuitka onefile 下基于 __compiled__.containing_dir）
   config.py         Settings 数据类、校验与 SettingsStore（原子写）
   i18n.py           Translator、语言发现、从内置资源补齐 locale 文件、语言切换信号
+  docs.py           内置文档加载、标题/章节解析与轻量 Markdown→富文本渲染（无第三方 Markdown 依赖）
   core/
     hub.py          HubService：模型搜索、详情、README、resolve URL、代理/token、缓存与错误映射
     download.py     DownloadManager：任务队列、线程池、Range 断点续传、限速、进度快照与持久化
@@ -62,13 +64,14 @@ src/hf_model_manager/
     theme.py        颜色 token 与全局 QSS（跨平台字体栈）
     icons.py        QPainter 矢量图标与应用 Logo
     widgets/        自定义控件：开关、下拉框、进度条、Toast、详情弹层、确认/输入弹层等
-    pages/          browse / downloads / local / settings 四个页面与公共卡片网格、空状态等
+    pages/          browse / downloads / local / docs / settings 页面与公共卡片网格、空状态等
     run_dialog.py   运行模型对话框（引擎/模式/模型文件/运行参数）
     run_panel.py    侧边栏模型运行状态面板
     main_window.py  侧边栏导航、页面栈、事件桥接、快捷键
     context.py      共享应用上下文与系统文件管理器/浏览器打开
   resources/locale/ 内置语言资源
-tests/              174 项 pytest 测试（config / gguf / local_models / hub / download / inference / 后台服务生命周期 / mmproj 匹配 / 设备列表与 --device / TTS 多行拆分 / 多任务进度聚合 / i18n / UI 主题切换、Toast 圆角、模态框自适应高度、推理界面、tooltip 与本地卡片操作折叠）
+  resources/docs/  内置使用文档（zh_CN / en_US，含 guide.md 与 llama-cpp-serve-api.md）
+tests/              178 项 pytest 测试（config / gguf / local_models / hub / download / inference / 后台服务生命周期 / mmproj 匹配 / 设备列表与 --device / TTS 多行拆分 / 多任务进度聚合 / i18n / UI 主题切换、Toast 圆角、模态框自适应高度、推理界面、tooltip 与本地卡片操作折叠 / 使用文档解析与渲染）
 scripts/build.py    Nuitka 单文件构建脚本
 scripts/ui_preview.py 离屏界面截图脚本
 main.py             Nuitka 与命令行入口
@@ -106,7 +109,7 @@ main.py             Nuitka 与命令行入口
 uv run pytest -q
 ```
 
-共 174 项测试，使用本地 `ThreadingHTTPServer` 模拟文件服务器与 Hub，不依赖外网；推理测试使用可控的假子进程验证启动、停止、日志与失败状态，并覆盖 `llama serve` 子命令与 `llama` 可执行文件解析、设置项标签、`llama service status/stop` 解析与探测、共享服务复用原始 host（不采用 localhost 显示别名）、停止超时按 PID 兜底、共享服务仅由最后退出运行清理、已有服务不关闭、自然退出清理、Windows `taskkill /T /F` 进程树终止、`llama-cli --list-devices` 输出解析/调用与失败提示、`--device` 按需透传，mmproj 文件识别、自动匹配排序与 `--mmproj` 参数构建，`llama-tts` 多行拆分的空白归一化、输出编号命名、五行输入高度与多任务启动，以及批次元数据、进度聚合与整批停止；UI 测试在 offscreen 平台下运行，并覆盖 Toast 圆角矩形、运行模型对话框在模式切换、错误提示显隐后的高度自适应，以及设备下拉框的选项填充、默认不选择和选择后启动参数；本地卡片测试覆盖操作折叠菜单、悬停移入菜单保持与离开关闭、双主题弹层着色与 `ActionMenu` 显式边框，以及两列/单列响应式宽度和防裁剪；运行对话框测试覆盖参数卡片 400px 高度上限、内容超高时内部滚动、llama serve 与 llama-tts 切换后的高度收缩复位。
+共 178 项测试，使用本地 `ThreadingHTTPServer` 模拟文件服务器与 Hub，不依赖外网；推理测试使用可控的假子进程验证启动、停止、日志与失败状态，并覆盖 `llama serve` 子命令与 `llama` 可执行文件解析、设置项标签、`llama service status/stop` 解析与探测、共享服务复用原始 host（不采用 localhost 显示别名）、停止超时按 PID 兜底、共享服务仅由最后退出运行清理、已有服务不关闭、自然退出清理、Windows `taskkill /T /F` 进程树终止、`llama-cli --list-devices` 输出解析/调用与失败提示、`--device` 按需透传，mmproj 文件识别、自动匹配排序与 `--mmproj` 参数构建，`llama-tts` 多行拆分的空白归一化、输出编号命名、五行输入高度与多任务启动，以及批次元数据、进度聚合与整批停止；UI 测试在 offscreen 平台下运行，并覆盖 Toast 圆角矩形、运行模型对话框在模式切换、错误提示显隐后的高度自适应，以及设备下拉框的选项填充、默认不选择和选择后启动参数；本地卡片测试覆盖操作折叠菜单、悬停移入菜单保持与离开关闭、双主题弹层着色与 `ActionMenu` 显式边框，以及两列/单列响应式宽度和防裁剪；运行对话框测试覆盖参数卡片 400px 高度上限、内容超高时内部滚动、llama serve 与 llama-tts 切换后的高度收缩复位。
 
 ## 构建单文件
 
@@ -126,7 +129,7 @@ uv run python scripts/build.py --debug    # Windows 保留控制台窗口便于�
 
 说明：
 
-- 脚本根据当前系统自动附加 Nuitka 参数：`--onefile`、`--enable-plugin=pyside6`、`--include-module=socks`（PySocks）、打包语言资源到 `hf_model_manager/resources/locale` 与 `locale`、Windows 下生成并嵌入 `.ico`、设置版本/产品信息；
+- 脚本根据当前系统自动附加 Nuitka 参数：`--onefile`、`--enable-plugin=pyside6`、`--include-module=socks`（PySocks）、打包语言资源到 `hf_model_manager/resources/locale` 与 `locale`、打包使用文档到 `hf_model_manager/resources/docs` 与 `docs`、Windows 下生成并嵌入 `.ico`、设置版本/产品信息；
   传入 `--onefile-no-compression` 时追加 Nuitka 的 `--onefile-no-compression`，跳过 onefile 载荷的 zstd 压缩（产物更大，但可避免构建时 zstd 内存分配失败）；
 - Windows 上脚本会优先查找本机 MSYS2 的 gcc/g++（`ucrt64` / `mingw64`，常见路径或 `MSYS2_ROOT` 环境变量），通过 `CC`/`CXX` 与 `--experimental=force-accept-windows-gcc` 交给 Nuitka 使用，无需下载工具链；找不到时回退到 MSVC（需 Windows SDK），再回退到 Nuitka 自动下载的 MinGW-w64（需能访问 GitHub，网络受限时可先设置 `HTTP_PROXY` / `HTTPS_PROXY`）。设置 `HF_MM_NO_LOCAL_GCC=1` 可跳过本机 gcc 检测；
 - Linux 首次构建 Nuitka 会自动下载 `patchelf` 等工具（`--assume-yes-for-downloads`），系统需有 C 编译器；macOS 需 Xcode Command Line Tools；

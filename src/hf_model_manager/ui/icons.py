@@ -54,6 +54,18 @@ def _draw_folder_open(p: QPainter) -> None:
           (6.6, 7.0), (13.4, 7.0), (11.2, 4.6), (5.2, 4.6), (3.5, 6.3), (3.5, 7.0))
 
 
+def _draw_book(p: QPainter) -> None:
+    _poly(p, (3.5, 5.5), (3.5, 18.5), (5.2, 20.0), (12.0, 20.0), (12.0, 7.0),
+          (10.5, 5.5), (3.5, 5.5))
+    _poly(p, (20.5, 5.5), (20.5, 18.5), (18.8, 20.0), (12.0, 20.0), (12.0, 7.0),
+          (13.5, 5.5), (20.5, 5.5))
+    _poly(p, (12.0, 7.0), (12.0, 20.0))
+    _poly(p, (6.2, 9.0), (9.4, 9.0))
+    _poly(p, (6.2, 12.2), (9.4, 12.2))
+    _poly(p, (14.6, 9.0), (17.8, 9.0))
+    _poly(p, (14.6, 12.2), (17.8, 12.2))
+
+
 def _draw_settings(p: QPainter) -> None:
     p.drawEllipse(QRectF(8.6, 8.6, 6.8, 6.8))
     for i in range(8):
@@ -205,6 +217,7 @@ _DRAWERS = {
     "arrow-down": _draw_arrow_down,
     "folder": _draw_folder,
     "folder-open": _draw_folder_open,
+    "book": _draw_book,
     "settings": _draw_settings,
     "search": _draw_search,
     "play": _draw_play,
