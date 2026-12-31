@@ -137,6 +137,16 @@ class EngineAdapter(abc.ABC):
         """
         return None
 
+    def background_service_address(self, settings: Settings,
+                                   app_dir: Path | None = None) -> tuple[str, int] | None:
+        """Return the ``(host, port)`` of an already running shared service.
+
+        Adapters without a discoverable service return ``None``.  The result is
+        only used when the service is running; callers still probe
+        :meth:`background_service_running` to decide ownership.
+        """
+        return None
+
     def stop_background_service(self, plan: LaunchPlan, settings: Settings,
                                 app_dir: Path | None = None) -> bool:
         """Best-effort stop of a background service started by *plan*.

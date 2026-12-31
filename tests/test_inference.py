@@ -22,7 +22,7 @@ from hf_model_manager.core.inference import (
 from hf_model_manager.core.inference import manager as manager_module
 from hf_model_manager.core.inference.llama_cpp import LlamaCppAdapter, split_extra_args
 from hf_model_manager.core.inference.llama_cpp import (
-    parse_service_pid, parse_service_status,
+    parse_service_address, parse_service_pid, parse_service_status,
 )
 
 
@@ -265,6 +265,22 @@ def test_llama_cpp_prepare_passes_device_only_when_selected(tmp_path):
         adapter.prepare(RunSpec(**base, device='CUDA0 --host x'), settings, app_dir=tmp_path)
     with pytest.raises(InferenceError, match='Invalid device'):
         adapter.prepare(RunSpec(**base, device='--verbose'), settings, app_dir=tmp_path)
+
+    cpu_server = adapter.prepare(
+        RunSpec(**base, mode='server', device='none', ngl=42), settings, app_dir=tmp_path,
+    )
+    idx = list(cpu_server.argv).index('--device')
+    assert list(cpu_server.argv[idx:idx + 2]) == ['--device', 'none']
+    ngl_idx = list(cpu_server.argv).index('-ngl')
+    assert list(cpu_server.argv[ngl_idx:ngl_idx + 2]) == ['-ngl', '0']
+    cpu_tts = adapter.prepare(
+        RunSpec(**base, mode='tts', device='none', ngl=42, prompt='hi', output_path='out.wav'),
+        settings, app_dir=tmp_path,
+    )
+    idx = list(cpu_tts.argv).index('--device')
+    assert list(cpu_tts.argv[idx:idx + 2]) == ['--device', 'none']
+    ngl_idx = list(cpu_tts.argv).index('-ngl')
+    assert list(cpu_tts.argv[ngl_idx:ngl_idx + 2]) == ['-ngl', '0']
 
 
 def test_llama_cpp_resolve_executable_from_file_folder_and_app_dir(tmp_path, monkeypatch):
@@ -514,6 +530,10 @@ def inf_env(tmp_path, monkeypatch):
     monkeypatch.setattr(
         LlamaCppAdapter, 'background_service_running',
         lambda self, plan, settings, app_dir=None: None,
+    )
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'background_service_address',
+        lambda self, settings, app_dir=None: None,
     )
     monkeypatch.setattr(
         LlamaCppAdapter, 'stop_background_service',
@@ -859,6 +879,42 @@ def test_parse_service_status_and_pid():
     assert parse_service_pid('service is not running') is None
 
 
+def test_parse_service_address():
+    status = (
+        'service is running (pid 1234)\n'
+        '  address: http://127.0.0.1:8155\n'
+        '  socket:  /tmp/llama-service.sock\n'
+    )
+    assert parse_service_address(status) == ('127.0.0.1', 8155)
+    assert parse_service_address(status.replace('127.0.0.1', '[::1]')) == ('::1', 8155)
+    assert parse_service_address('service is running (pid 1234)\n') is None
+    assert parse_service_address('service is not running\n  address: http://127.0.0.1:8155\n') is None
+    assert parse_service_address(status.replace(':8155', ':notaport')) is None
+
+
+def test_llama_cpp_discovers_background_service_address(tmp_path, monkeypatch):
+    exe = _exe(tmp_path, 'llama')
+    settings = Settings(engine_paths={'llama.cpp': {'server': str(exe)}})
+    calls = []
+
+    class Result:
+        returncode = 0
+        stdout = (
+            'service is running (pid 987)\n'
+            '  address: http://127.0.0.1:8155\n'
+        )
+
+    def fake_run(argv, **kwargs):
+        calls.append((list(argv), kwargs))
+        return Result()
+
+    monkeypatch.setattr('hf_model_manager.core.inference.llama_cpp.subprocess.run', fake_run)
+    adapter = LlamaCppAdapter()
+    assert adapter.background_service_address(settings, tmp_path) == ('127.0.0.1', 8155)
+    assert calls[0][0] == [str(exe.resolve()), 'service', 'status']
+    assert calls[0][1]['cwd'] == str(exe.resolve().parent)
+
+
 def test_llama_cpp_service_probe_and_stop(tmp_path, monkeypatch):
     exe = _exe(tmp_path, 'llama')
     tts = _exe(tmp_path, 'llama-tts')
@@ -986,6 +1042,35 @@ def test_manager_leaves_preexisting_service_running(inf_env, monkeypatch):
     log = Path(run.log_path).read_text(encoding='utf-8')
     assert '后台服务: 复用已有服务' in log
     assert '后台服务已停止' not in log
+
+
+def test_manager_reuses_running_service_endpoint_for_second_model(inf_env, monkeypatch):
+    manager, store, events, model = inf_env
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'background_service_running',
+        lambda self, plan, settings, app_dir=None: True,
+    )
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'background_service_address',
+        lambda self, settings, app_dir=None: ('127.0.0.1', 8155),
+    )
+    stopped = []
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'stop_background_service',
+        lambda self, plan, settings, app_dir=None: stopped.append(plan.port) or True,
+    )
+    first = manager.start(_spec(model, port=8155))
+    second = manager.start(_spec(model, model_id='org/other', model_name='Other', port=8160))
+    assert first.status == second.status == 'running'
+    assert first.host == second.host == '127.0.0.1'
+    assert first.port == second.port == 8155
+    second_argv = list(second.argv)
+    port_idx = second_argv.index('--port')
+    assert second_argv[port_idx:port_idx + 2] == ['--port', '8155']
+    manager.stop(first.run_id)
+    manager.stop(second.run_id)
+    wait_until(lambda: manager.get(second.run_id).status == 'stopped', timeout=3)
+    assert stopped == []
 
 
 def test_manager_stops_owned_service_when_run_exits_naturally(inf_env, monkeypatch):

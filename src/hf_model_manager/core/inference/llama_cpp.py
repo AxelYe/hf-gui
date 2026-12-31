@@ -9,6 +9,7 @@ import signal
 import subprocess
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from ... import paths as app_paths
 from ...config import Settings
@@ -128,6 +129,7 @@ def split_extra_args(text: str) -> list[str]:
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _DEVICE_LINE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_.+-]*)\s*:\s*(.+?)\s*$")
 _SERVICE_PID_RE = re.compile(r"service is running \(pid (\d+)\)", re.IGNORECASE)
+_SERVICE_ADDRESS_RE = re.compile(r"^\s*address:\s*(\S+)\s*$", re.MULTILINE | re.IGNORECASE)
 _SERVICE_STATUS_TIMEOUT = 5.0
 _SERVICE_STOP_TIMEOUT = 10.0
 
@@ -151,6 +153,28 @@ def parse_service_pid(output: str) -> int | None:
         return int(match.group(1))
     except ValueError:
         return None
+
+
+def parse_service_address(output: str) -> tuple[str, int] | None:
+    """Extract the listening ``(host, port)`` from ``llama service status``."""
+    if parse_service_status(output) is not True:
+        return None
+    match = _SERVICE_ADDRESS_RE.search(output or "")
+    if match is None:
+        return None
+    try:
+        parsed = urlsplit(match.group(1))
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return None
+    if not host:
+        return None
+    if port is None:
+        port = 443 if parsed.scheme.casefold() == "https" else 80
+    if not 1 <= port <= 65535:
+        return None
+    return host, port
 
 
 def parse_devices(output: str) -> list[tuple[str, str]]:
@@ -276,16 +300,33 @@ class LlamaCppAdapter(EngineAdapter):
 
     # ------------------------------------------------------- background service
     @staticmethod
-    def _service_command(plan: LaunchPlan, *args: str, timeout: float):
-        exe = plan.argv[0]
+    def _invoke_service(exe: str, cwd: str, *args: str, timeout: float):
         kwargs: dict = dict(
-            cwd=plan.cwd or str(Path(exe).parent), stdin=subprocess.DEVNULL,
+            cwd=cwd or str(Path(exe).parent), stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             encoding="utf-8", errors="replace", timeout=timeout,
         )
         if os.name == "nt":
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         return subprocess.run([exe, "service", *args], **kwargs)
+
+    @staticmethod
+    def _service_command(plan: LaunchPlan, *args: str, timeout: float):
+        return LlamaCppAdapter._invoke_service(
+            plan.argv[0], plan.cwd or str(Path(plan.argv[0]).parent), *args, timeout=timeout,
+        )
+
+    def background_service_address(self, settings: Settings,
+                                   app_dir: Path | None = None) -> tuple[str, int] | None:
+        """Read the running llama service's address from ``service status``."""
+        try:
+            exe = self.resolve_executable(settings, "server", app_dir)
+            completed = self._invoke_service(
+                exe, str(Path(exe).parent), "status", timeout=_SERVICE_STATUS_TIMEOUT,
+            )
+        except (InferenceError, OSError, subprocess.SubprocessError):
+            return None
+        return parse_service_address(completed.stdout or "")
 
     def background_service_running(self, plan: LaunchPlan, settings: Settings,
                                    app_dir: Path | None = None) -> bool | None:
@@ -379,6 +420,9 @@ class LlamaCppAdapter(EngineAdapter):
         device = (spec.device or "").strip()
         if device and (device.startswith("-") or any(ch.isspace() for ch in device)):
             raise InferenceError(f"Invalid device: {device}")
+        if device.casefold() == "none":
+            # --device none disables GPU backends; never offload layers then.
+            ngl = 0
         device_args = ["--device", device] if device else []
         extra = split_extra_args(spec.extra_args)
         cwd = str(Path(executable).parent)

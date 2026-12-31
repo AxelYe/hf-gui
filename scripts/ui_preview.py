@@ -429,7 +429,8 @@ def run() -> None:
     except Exception:
         traceback.print_exc()
     finally:
-        app.quit()
+        # Preview is non-interactive: bypass the main window's close confirmation.
+        app.exit(0)
 
 
 import threading

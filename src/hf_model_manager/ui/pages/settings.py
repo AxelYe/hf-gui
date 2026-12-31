@@ -12,8 +12,9 @@ from PySide6.QtWidgets import (
 )
 
 from ...config import (
-    CONCURRENCY_MAX, CONCURRENCY_MIN, MIRROR_ENDPOINT, OFFICIAL_ENDPOINT, PROXY_SCHEMES, Settings,
-    build_proxy, normalize_endpoint, normalize_token, split_proxy,
+    CLOSE_ACTION_EXIT, CLOSE_ACTION_TRAY, CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_CLOSE_ACTION,
+    MIRROR_ENDPOINT, OFFICIAL_ENDPOINT, PROXY_SCHEMES, Settings, build_proxy, normalize_endpoint,
+    normalize_token, split_proxy,
 )
 from ...core.inference import engine_adapters
 from ... import paths as app_paths
@@ -271,6 +272,14 @@ class SettingsPage(QWidget):
             gen, "settings.theme", [(self.theme_combo, 0)],
             hint_key="settings.theme_hint", trailing_stretch=True,
         )
+        self.close_action_combo = ComboBox()
+        self.close_action_combo.setMinimumWidth(190)
+        self.close_action_combo.addItem(tr("settings.close_action_exit"), CLOSE_ACTION_EXIT)
+        self.close_action_combo.addItem(tr("settings.close_action_tray"), CLOSE_ACTION_TRAY)
+        self._field(
+            gen, "settings.close_action", [(self.close_action_combo, 0)],
+            hint_key="settings.close_action_hint", trailing_stretch=True,
+        )
         self.lang_combo = ComboBox()
         self.lang_combo.setMinimumWidth(190)
         for code, name in self.ctx.i18n.available_languages():
@@ -351,6 +360,10 @@ class SettingsPage(QWidget):
         theme_index = self.theme_combo.findData(s.theme)
         if theme_index >= 0:
             self.theme_combo.setCurrentIndex(theme_index)
+        close_index = self.close_action_combo.findData(s.close_action)
+        if close_index < 0:
+            close_index = self.close_action_combo.findData(DEFAULT_CLOSE_ACTION)
+        self.close_action_combo.setCurrentIndex(close_index if close_index >= 0 else 0)
         engine_index = self.engine_combo.findData(s.inference_engine or "")
         self.engine_combo.setCurrentIndex(engine_index if engine_index >= 0 else 0)
         for row in self._engine_path_rows:
@@ -408,6 +421,7 @@ class SettingsPage(QWidget):
             download_dir = str(expanded)
         language = str(self.lang_combo.currentData() or ctx.settings.language)
         theme = str(self.theme_combo.currentData() or "dark")
+        close_action = str(self.close_action_combo.currentData() or DEFAULT_CLOSE_ACTION)
         engine_paths: dict[str, dict[str, str]] = {}
         for engine_id, paths in (ctx.settings.engine_paths or {}).items():
             if isinstance(paths, dict):
@@ -435,6 +449,7 @@ class SettingsPage(QWidget):
             hf_token=normalize_token(self.token_edit.text()),
             language=language,
             theme=theme,
+            close_action=close_action,
             inference_engine=str(self.engine_combo.currentData() or ""),
             engine_paths=engine_paths,
         )
@@ -474,6 +489,10 @@ class SettingsPage(QWidget):
         for i in range(self.theme_combo.count()):
             code = self.theme_combo.itemData(i)
             self.theme_combo.setItemText(i, tr("settings.theme_dark" if code == "dark" else "settings.theme_light"))
+        for i in range(self.close_action_combo.count()):
+            code = self.close_action_combo.itemData(i)
+            key = "settings.close_action_tray" if code == CLOSE_ACTION_TRAY else "settings.close_action_exit"
+            self.close_action_combo.setItemText(i, tr(key))
         self._refresh_token_button()
         self.spin_speed.setSpecialValueText(tr("settings.speed_unlimited"))
         self.btn_official.setText(tr("settings.use_official"))

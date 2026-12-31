@@ -138,7 +138,8 @@ def generate_windows_icon(target_dir: Path) -> Path | None:
         return None
 
 
-def build_command(*, jobs: int, debug: bool, icon: Path | None, force_accept_gcc: bool = False) -> list[str]:
+def build_command(*, jobs: int, debug: bool, icon: Path | None, force_accept_gcc: bool = False,
+                  onefile_no_compression: bool = False) -> list[str]:
     version = app_version()
     cmd = [
         sys.executable, '-m', 'nuitka',
@@ -161,6 +162,8 @@ def build_command(*, jobs: int, debug: bool, icon: Path | None, force_accept_gcc
     ]
     if force_accept_gcc:
         cmd.append('--experimental=force-accept-windows-gcc')
+    if onefile_no_compression:
+        cmd.append('--onefile-no-compression')
     if sys.platform == 'win32':
         cmd.append('--windows-console-mode=console' if debug else '--windows-console-mode=disable')
         if icon is not None:
@@ -174,6 +177,10 @@ def main() -> int:
     parser.add_argument('--jobs', type=int, default=max(1, os.cpu_count() or 1), help='parallel C compiler jobs')
     parser.add_argument('--debug', action='store_true', help='keep the console window on Windows')
     parser.add_argument('--clean', action='store_true', help='discard Nuitka build cache before building')
+    parser.add_argument(
+        '--onefile-no-compression', action='store_true',
+        help='disable Nuitka onefile zstd compression of the payload (larger binary, avoids zstd OOM)',
+    )
     args = parser.parse_args()
 
     if not SRC_LOCALE.is_dir():
@@ -198,7 +205,10 @@ def main() -> int:
             print('[build] no local MSYS2 gcc found; Nuitka will use (or download) its MinGW64')
 
     icon = generate_windows_icon(BUILD_DIR)
-    cmd = build_command(jobs=args.jobs, debug=args.debug, icon=icon, force_accept_gcc=force_accept_gcc)
+    cmd = build_command(
+        jobs=args.jobs, debug=args.debug, icon=icon, force_accept_gcc=force_accept_gcc,
+        onefile_no_compression=args.onefile_no_compression,
+    )
     if args.clean:
         cmd.insert(3, '--clean')
     print('[build] ' + ' '.join(cmd))

@@ -24,6 +24,31 @@
       "task": "llama serve模式运行时，停止运行模型没有关闭llama服务",
       "requirements": "目标：修复 llama serve 模式停止运行模型后 llama 服务仍驻留的问题，使停止操作真正关闭本次运行对应的 llama 服务并释放端口。\n范围：InferenceManager 的启动/停止/关闭流程，llama.cpp 适配器的服务探测与清理钩子，相关单元/回归测试与 README 说明；不改运行参数界面与运行对话框布局。\n约束：兼容旧版 llama.cpp（没有 service 子命令时仅做进程树终止）；Windows 下终止整棵进程树，POSIX 下终止进程组；不关闭用户在本程序启动前就已存在的 llama service；多任务/多运行并存时不得提前停掉仍被其他运行使用的服务；保持引擎适配器接口可扩展。\n验收标准：新增测试覆盖 llama serve 子进程/后台服务清理与预存服务保护，uv run python -m compileall -q src 与 uv run pytest -q 通过；用本机 llama b13647 实际启动 llama serve 后执行停止，确认 llama serve 客户端、llama service 与 serve-child 全部退出且端口释放。",
       "date": "2026-12-30"
+    },
+    {
+      "task": "llama.cpp 运行参数 设备选项增加CPU, 选择cpu时传--device none, 且隐藏GPU层数选项，自动传-ngl 0",
+      "requirements": "目标：在 llama.cpp 的「运行模型」对话框设备选项中新增 CPU 选项；选择 CPU 时向 llama.cpp 传 --device none，隐藏 GPU 层数输入项并自动使用 -ngl 0。\n范围：修改 src/hf_model_manager/ui/run_dialog.py、相关 i18n 文案（src/hf_model_manager/resources/locale 与 locale 下的 zh_CN/en_US）以及必要测试；仅作用于 llama.cpp 引擎，不影响其他引擎。\n约束：保留现有「不指定（不传 --device）」选项；CPU 选项始终可选（即使 llama-cli --list-devices 失败）；选择 CPU 时隐藏 GPU 层数，切回非 CPU 设备时恢复切换前的 GPU 层数数值；server 与 tts 模式均支持；遵守 UI 规范与既有 i18n 文案风格。\n验收标准：下拉顺序为 不指定、CPU、探测到的设备；选择 CPU 启动时 server 与 tts 的命令行均含 --device none 且 -ngl 0（不含其他 ngl 值）；GPU 层数控件在 CPU 下不可见/隐藏；切回 GPU 设备后控件恢复可见且数值为切换前保存值；相关单元测试与全量 pytest 通过，compileall 通过，dark/light 预览截图正常。",
+      "date": "2026-12-31"
+    },
+    {
+      "task": "修改完后把--onefile-no-compression和--jobs打包优化方案写入文档",
+      "requirements": "目标：将 --onefile-no-compression 与 --jobs 两个构建优化方案写入文档。\n范围：更新 README.md 的「构建单文件」章节或新建 docs 文档；不改构建逻辑。\n约束：结合实际脚本参数与行为，说明 --onefile-no-compression 绕过 zstd 压缩、产物变大、避免 zstd OOM；--jobs 控制并行编译任务数、默认值为 CPU 核数、内存紧张时降低以缓解 OOM。\n验收标准：文档包含参数用法命令、适用场景与注意事项，内容与 scripts/build.py 实际实现一致。",
+      "date": "2026-12-31"
+    },
+    {
+      "task": "选择CPU时，GPU 层数选项不隐藏，改成禁用状态，隐藏后UI出现空白区域",
+      "requirements": "目标：选择 CPU 时不再隐藏 GPU 层数选项，而是保持可见并禁用。\n范围：修改 src/hf_model_manager/ui/run_dialog.py 及 tests/test_inference_ui.py 相关测试。\n约束：CPU 下 GPU 层数输入框禁用并显示 0（实际传 -ngl 0），标签保持原样式；切回 GPU 设备后恢复启用并还原切换前的数值；不隐藏控件以避免空白。\n验收标准：CPU 下 ngl_field 可见且 ngl_spin 禁用、值为 0；启动参数 -ngl 0；切回 GPU 后启用且恢复原值；相关测试与全量测试通过。",
+      "date": "2026-12-31"
+    },
+    {
+      "task": "按方案执行，当已有service服务时，运行新模型host/port设置禁止修改",
+      "requirements": "目标：让 llama.cpp 的多个 server 模型共享同一个后台 service，新模型复用服务的 host/port，并在已运行 service 时禁止修改运行对话框中的 host/port。\n范围：仅 llama.cpp server 模式；涉及 llama_cpp.py（解析 service status 地址）、manager.py（启动前同步到现有 service，并允许共享同一 service 端口的 llama.cpp server 运行）、run_dialog.py（已有 service 时自动填入并禁用 host、port 与自动端口按钮，切回其他引擎/模式时恢复可编辑）；不改 service restart 行为，保持最后一个自有运行退出时停止 service。\n约束：host/port 锁定只针对已有 service；CPU/GPU 设备等既有参数行为不变；UI 改动遵守 docs/ui-design-spec.md，不新增硬编码颜色。\n验收标准：已有 service 时 host/port 自动显示 service 地址且不可编辑，切换引擎或模式恢复；第二个模型即使传入不同端口也能复用 service 地址成功启动，不再出现 --port 不一致报错；补充并通过相关单元测试、compileall、全量 pytest 及 dark/light 截图检查。",
+      "date": "2026-12-31"
+    },
+    {
+      "task": "增加设置项“关闭按钮事件”，有“退出程序”和“缩小到系统托盘”(默认)两个选项，并实现关闭按钮点击事件的行为。退出程序时检查推理引擎运行状态，如果推理引擎运行中，显示对话框确认是继续关闭引擎后退出程序，还是取消退出；如果没有推理引擎运行则直接退出",
+      "requirements": "目标：\n在设置中新增“关闭按钮事件”，提供“退出程序”和“缩小到系统托盘”（默认）两个选项；主窗口关闭按钮按设置执行对应行为。选择退出程序时检查推理引擎：有运行中或排队中的任务则弹出确认，选择继续则停止任务与后台服务后退出，选择取消则保持运行和窗口；无运行任务则直接退出并清理后台服务。\n\n范围：\n- 设置持久化及设置界面下拉选项，修改后立即生效。\n- 新增系统托盘图标：双击恢复并显示主窗口，右键菜单提供“显示主窗口”和“退出程序”。\n- 主窗口关闭事件拦截：默认隐藏到托盘；选择退出程序时走退出检查。\n- 托盘“退出程序”走同一退出检查；托盘不可用时关闭按钮直接走退出流程。\n- 配套中英文文案、测试与必要文档。\n\n约束：\n- 仅运行中或排队中的推理任务算“推理引擎运行中”；仅驻留的后台 service 不弹确认，退出时直接清理。\n- 选择取消时不隐藏、不停止任何任务或服务。\n- 点击关闭按钮隐藏到托盘不停止运行中的任务。\n- 遵循现有主题、UI 与 locale 规范，不新增依赖。\n\n验收标准：\n- 默认设置为“缩小到系统托盘”，首次启动关闭按钮隐藏窗口到托盘；可在设置中切换为“退出程序”。\n- 托盘双击可恢复窗口；右键菜单可显示窗口或退出程序。\n- 退出程序且有运行/排队任务时出现确认对话框，取消不退出、不隐藏、不停引擎；确认后停止引擎并退出。\n- 无运行/排队任务时直接退出，并清理驻留的推理后台服务。\n- 全量测试与 compileall 通过，dark/light UI 预览检查正常。",
+      "date": "2026-12-31"
     }
   ],
   "project_context": [
@@ -31,6 +56,11 @@
     "目标 - 为 llama-tts 的多行拆分合成增加“并行任务数量”设置（默认 1，范围 1–32），同时在后台运行推理引擎进程，Windows 下不弹出命令行窗口。 范围 - 运行对话框：在多行拆分开关附近增加并行任务数量数字输入框；仅引擎为 llama.cpp、模式为 llama-tts 且开启多行拆分时显示并生效；关闭多行拆分或切换到 llama serve 时隐藏，且不参与该次运行。 - 推理管理器：支持按批次排队调度，最多同时运行指定数量的任务；其余任务以“排队中”状态计入同一批次，正在运行的任务结束后自动启动下一个；关闭批次时同时取消排队任务并停止运行中的任务；程序退出时清理整个队",
     "目标：修复窄屏下本地模型列表一行多列时后续卡片被裁剪的问题，并精简模型卡片操作区。 范围：仅调整本地模型列表卡片操作栏与列表网格布局；卡片常驻“详情”和“运行模型”，运行中该位置显示“停止运行”；“打开目录、复制路径、删除”折叠进展开图标触发的弹出菜单，删除保持危险色；网格在窄屏单列、宽屏最多两列，卡片等宽且可随列宽收缩，不出现横向裁剪。 约束：鼠标移入展开图标即弹出操作菜单（点击也可打开，键盘可聚焦），鼠标从图标移入菜单时不关闭；沿用现有主题 token、按钮/圆角规范和四份语言文件；不改变现有各操作的业务逻辑。 验收标准：窄屏与宽屏（含 1360×860 窗口）本地列表卡片完整显示无裁剪，",
     "目标：运行模型对话框的「运行参数」卡片最大高度 400px，超出内容在卡片内部滚动，避免对话框高度超出屏幕。 范围：仅修改运行模型对话框参数区域容器（含标题、设备、模式参数、额外参数）；引擎/模型区、错误提示、底部按钮保持固定。 约束：沿用现有主题 token、圆角与滚动条样式；不改变运行参数与启动逻辑。 验收：参数内容 ≤400px 时无多余滚动与空白；>400px 时卡片高度不超过 400px 且出现内部滚动条；切换 llama serve / llama-tts 及多行拆分时高度自适应正常；compileall、全量 pytest、dark/light 截图检查通过。",
-    "目标：修复 llama serve 模式停止运行模型后 llama 服务仍驻留的问题，使停止操作真正关闭本次运行对应的 llama 服务并释放端口。 范围：InferenceManager 的启动/停止/关闭流程，llama.cpp 适配器的服务探测与清理钩子，相关单元/回归测试与 README 说明；不改运行参数界面与运行对话框布局。 约束：兼容旧版 llama.cpp（没有 service 子命令时仅做进程树终止）；Windows 下终止整棵进程树，POSIX 下终止进程组；不关闭用户在本程序启动前就已存在的 llama service；多任务/多运行并存时不得提前停掉仍被其他运行使用的服"
+    "目标：修复 llama serve 模式停止运行模型后 llama 服务仍驻留的问题，使停止操作真正关闭本次运行对应的 llama 服务并释放端口。 范围：InferenceManager 的启动/停止/关闭流程，llama.cpp 适配器的服务探测与清理钩子，相关单元/回归测试与 README 说明；不改运行参数界面与运行对话框布局。 约束：兼容旧版 llama.cpp（没有 service 子命令时仅做进程树终止）；Windows 下终止整棵进程树，POSIX 下终止进程组；不关闭用户在本程序启动前就已存在的 llama service；多任务/多运行并存时不得提前停掉仍被其他运行使用的服",
+    "目标：在 llama.cpp 的「运行模型」对话框设备选项中新增 CPU 选项；选择 CPU 时向 llama.cpp 传 --device none，隐藏 GPU 层数输入项并自动使用 -ngl 0。 范围：修改 src/hf_model_manager/ui/run_dialog.py、相关 i18n 文案（src/hf_model_manager/resources/locale 与 locale 下的 zh_CN/en_US）以及必要测试；仅作用于 llama.cpp 引擎，不影响其他引擎。 约束：保留现有「不指定（不传 --device）」选项；CPU 选项始终可选（即使 llama",
+    "目标：将 --onefile-no-compression 与 --jobs 两个构建优化方案写入文档。 范围：更新 README.md 的「构建单文件」章节或新建 docs 文档；不改构建逻辑。 约束：结合实际脚本参数与行为，说明 --onefile-no-compression 绕过 zstd 压缩、产物变大、避免 zstd OOM；--jobs 控制并行编译任务数、默认值为 CPU 核数、内存紧张时降低以缓解 OOM。 验收标准：文档包含参数用法命令、适用场景与注意事项，内容与 scripts/build.py 实际实现一致。",
+    "目标：选择 CPU 时不再隐藏 GPU 层数选项，而是保持可见并禁用。 范围：修改 src/hf_model_manager/ui/run_dialog.py 及 tests/test_inference_ui.py 相关测试。 约束：CPU 下 GPU 层数输入框禁用并显示 0（实际传 -ngl 0），标签保持原样式；切回 GPU 设备后恢复启用并还原切换前的数值；不隐藏控件以避免空白。 验收标准：CPU 下 ngl_field 可见且 ngl_spin 禁用、值为 0；启动参数 -ngl 0；切回 GPU 后启用且恢复原值；相关测试与全量测试通过。",
+    "目标：让 llama.cpp 的多个 server 模型共享同一个后台 service，新模型复用服务的 host/port，并在已运行 service 时禁止修改运行对话框中的 host/port。 范围：仅 llama.cpp server 模式；涉及 llama_cpp.py（解析 service status 地址）、manager.py（启动前同步到现有 service，并允许共享同一 service 端口的 llama.cpp server 运行）、run_dialog.py（已有 service 时自动填入并禁用 host、port 与自动端口按钮，切回其他引擎/模式时恢复可编辑",
+    "目标： 在设置中新增“关闭按钮事件”，提供“退出程序”和“缩小到系统托盘”（默认）两个选项；主窗口关闭按钮按设置执行对应行为。选择退出程序时检查推理引擎：有运行中或排队中的任务则弹出确认，选择继续则停止任务与后台服务后退出，选择取消则保持运行和窗口；无运行任务则直接退出并清理后台服务。 范围： - 设置持久化及设置界面下拉选项，修改后立即生效。 - 新增系统托盘图标：双击恢复并显示主窗口，右键菜单提供“显示主窗口”和“退出程序”。 - 主窗口关闭事件拦截：默认隐藏到托盘；选择退出程序时走退出检查。 - 托盘“退出程序”走同一退出检查；托盘不可用时关闭按钮直接走退出流程。 - 配套中英文文案、测"
   ]
 }

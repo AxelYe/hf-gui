@@ -22,6 +22,10 @@ FILE_WORKERS = 8
 SUPPORTED_LANGUAGES = ("zh_CN", "en_US")
 THEMES = ("dark", "light")
 DEFAULT_THEME = "dark"
+CLOSE_ACTION_TRAY = "tray"
+CLOSE_ACTION_EXIT = "exit"
+CLOSE_ACTIONS = (CLOSE_ACTION_TRAY, CLOSE_ACTION_EXIT)
+DEFAULT_CLOSE_ACTION = CLOSE_ACTION_TRAY
 #: Proxy URL schemes accepted by `normalize_proxy` (HTTP(S) and SOCKS via PySocks).
 PROXY_SCHEMES = ("http", "https", "socks5", "socks5h", "socks4", "socks4a")
 
@@ -150,6 +154,7 @@ class Settings:
     hf_token: str = ""
     language: str = "zh_CN"
     theme: str = DEFAULT_THEME
+    close_action: str = DEFAULT_CLOSE_ACTION
     inference_engine: str = ""
     engine_paths: dict = field(default_factory=dict)
 
@@ -197,6 +202,7 @@ class Settings:
         speed = max(0, speed)
         language = self.language if self.language in SUPPORTED_LANGUAGES else "zh_CN"
         theme = self.theme if self.theme in THEMES else DEFAULT_THEME
+        close_action = self.close_action if self.close_action in CLOSE_ACTIONS else DEFAULT_CLOSE_ACTION
         return Settings(
             endpoint=(self.endpoint or "").strip(),
             download_dir=(self.download_dir or "").strip(),
@@ -206,6 +212,7 @@ class Settings:
             hf_token=normalize_token(self.hf_token),
             language=language,
             theme=theme,
+            close_action=close_action,
             inference_engine=(self.inference_engine or "").strip(),
             engine_paths=sanitize_engine_paths(self.engine_paths),
         )

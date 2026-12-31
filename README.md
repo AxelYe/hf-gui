@@ -126,10 +126,51 @@ uv run python scripts/build.py --debug    # Windows 保留控制台窗口便于�
 说明：
 
 - 脚本根据当前系统自动附加 Nuitka 参数：`--onefile`、`--enable-plugin=pyside6`、`--include-module=socks`（PySocks）、打包语言资源到 `hf_model_manager/resources/locale` 与 `locale`、Windows 下生成并嵌入 `.ico`、设置版本/产品信息；
+  传入 `--onefile-no-compression` 时追加 Nuitka 的 `--onefile-no-compression`，跳过 onefile 载荷的 zstd 压缩（产物更大，但可避免构建时 zstd 内存分配失败）；
 - Windows 上脚本会优先查找本机 MSYS2 的 gcc/g++（`ucrt64` / `mingw64`，常见路径或 `MSYS2_ROOT` 环境变量），通过 `CC`/`CXX` 与 `--experimental=force-accept-windows-gcc` 交给 Nuitka 使用，无需下载工具链；找不到时回退到 MSVC（需 Windows SDK），再回退到 Nuitka 自动下载的 MinGW-w64（需能访问 GitHub，网络受限时可先设置 `HTTP_PROXY` / `HTTPS_PROXY`）。设置 `HF_MM_NO_LOCAL_GCC=1` 可跳过本机 gcc 检测；
 - Linux 首次构建 Nuitka 会自动下载 `patchelf` 等工具（`--assume-yes-for-downloads`），系统需有 C 编译器；macOS 需 Xcode Command Line Tools；
 - 单文件运行时 `settings.json`、`locale/`、`downloads.json` 都落在可执行文件所在目录（由 `paths.app_dir()` 基于 Nuitka 的 `__compiled__.containing_dir` 解析，而非临时解压目录）；
 - macOS 单文件为命令行可执行文件，首次运行如被 Gatekeeper 拦截需在「系统设置 → 隐私与安全性」中允许。
+
+### 构建优化方案
+
+#### 1. 关闭 onefile 压缩：`--onefile-no-compression`
+
+Nuitka 的 `--onefile` 在打包阶段会用 zstd 压缩载荷。载荷较大或可用内存不足时，可能出现：
+
+```
+zstandard.backend_c.ZstdError: zstd compress error: Allocation error : not enough memory
+```
+
+传入 `--onefile-no-compression` 后，脚本会追加 Nuitka 的同名参数，跳过 zstd 压缩：
+
+```powershell
+uv run python scripts/build.py --onefile-no-compression
+```
+
+- 优点：完全绕过 zstd，避免压缩阶段内存不足；首次启动无需解压载荷，启动更快。
+- 代价：生成的可执行文件会明显变大（具体大小取决于打包的依赖与资源）。
+- 不影响 `scripts/package.py`：发布时仍会把可执行文件与 `locale/` 打成 zip 压缩上传。
+- 不传该参数时保持默认压缩流程，产物更小。
+
+#### 2. 限制并行编译：`--jobs`
+
+`--jobs` 控制 Nuitka 并行执行的 C 编译任务数，默认等于当前机器的 CPU 核数。并行编译 PySide6 等依赖时内存占用较高，可能导致构建阶段内存紧张甚至 zstd 压缩失败。内存较小的机器建议降低并行度：
+
+```powershell
+uv run python scripts/build.py --jobs 2
+uv run python scripts/build.py --jobs 4
+```
+
+#### 3. 组合使用
+
+构建时遇到内存分配失败，可直接组合两个参数并清理缓存重建：
+
+```powershell
+uv run python scripts/build.py --onefile-no-compression --jobs 2 --clean
+```
+
+如果仍失败，可关闭其他高内存程序、确认使用 64 位 Python、适当增大系统页面文件，或升级 Nuitka / zstandard 后重试。
 
 ### CI 多平台矩阵
 

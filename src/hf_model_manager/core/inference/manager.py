@@ -167,6 +167,7 @@ class _PendingTask:
     adapter: EngineAdapter
     plan: LaunchPlan
     created_at: float
+    shared_service: bool = False
 
 
 @dataclass
@@ -259,7 +260,29 @@ class InferenceManager:
         )
         return adapter, plan
 
-    def _check_port_locked(self, plan: LaunchPlan, exclude_run_id: str = "") -> None:
+    def _sync_to_background_service(self, spec: RunSpec, adapter: EngineAdapter,
+                                    settings, plan: LaunchPlan) -> tuple[RunSpec, LaunchPlan, bool]:
+        """Align a server run with an already running shared service endpoint."""
+        if plan.port is None:
+            return spec, plan, False
+        app_dir = self._app_dir if self._app_dir is not None else app_paths.app_dir()
+        try:
+            address = adapter.background_service_address(settings, app_dir=app_dir)
+        except Exception:  # noqa: BLE001 - discovery must never block launch
+            address = None
+        if address is None:
+            return spec, plan, False
+        host, port = address
+        if plan.host == host and plan.port == port:
+            return spec, plan, True
+        synced_spec = replace(spec, host=host, port=port)
+        synced_plan = adapter.prepare(synced_spec, settings, app_dir=app_dir)
+        if synced_plan.port is None:
+            return spec, plan, False
+        return synced_spec, synced_plan, True
+
+    def _check_port_locked(self, plan: LaunchPlan, exclude_run_id: str = "",
+                           shared_service_engine: str = "") -> None:
         if plan.port is None:
             return
         for run_id, record in self._records.items():
@@ -269,17 +292,29 @@ class InferenceManager:
                 record.snapshot.status in RESERVED_PORT_STATUSES
                 and record.snapshot.port == plan.port
             ):
+                if (
+                    shared_service_engine
+                    and record.snapshot.engine_id == shared_service_engine
+                    and record.snapshot.mode == "server"
+                    and record.uses_service
+                ):
+                    # llama.cpp server runs attach to one shared router service;
+                    # all of them use the same host/port without conflicting.
+                    continue
                 raise InferenceError(
                     f"Port {plan.port} is already in use by {record.snapshot.model_name}"
                 )
 
     def _launch_prepared(self, spec: RunSpec, run_id: str, created: float,
                          engine_id: str, adapter: EngineAdapter, plan: LaunchPlan,
-                         *, emit: bool = True) -> RunSnapshot:
+                         *, emit: bool = True, shared_service: bool = False) -> RunSnapshot:
         with self._lock:
             if self._closed:
                 raise InferenceError("Inference manager is shutting down")
-            self._check_port_locked(plan, exclude_run_id=run_id)
+            self._check_port_locked(
+                plan, exclude_run_id=run_id,
+                shared_service_engine=engine_id if shared_service else "",
+            )
 
         log_dir = self._log_dir if self._log_dir is not None else app_paths.logs_dir()
         try:
@@ -425,11 +460,16 @@ class InferenceManager:
         settings = self._store.get()
         engine_id = (spec.engine_id or settings.inference_engine or default_engine_id()).strip()
         adapter = get_engine(engine_id)
+        app_dir = self._app_dir if self._app_dir is not None else app_paths.app_dir()
         plan = adapter.prepare(
-            spec, settings, app_dir=self._app_dir if self._app_dir is not None else app_paths.app_dir()
+            spec, settings, app_dir=app_dir
+        )
+        spec, plan, shared_service = self._sync_to_background_service(
+            spec, adapter, settings, plan,
         )
         return self._launch_prepared(
-            spec, uuid.uuid4().hex[:12], time.time(), engine_id, adapter, plan, emit=True,
+            spec, uuid.uuid4().hex[:12], time.time(), engine_id, adapter, plan,
+            emit=True, shared_service=shared_service,
         )
 
     def start_batch(self, specs, max_parallel: int = 1) -> tuple[RunSnapshot, ...]:
@@ -451,9 +491,10 @@ class InferenceManager:
             if self._closed:
                 raise InferenceError("Inference manager is shutting down")
         settings = self._store.get()
+        app_dir = self._app_dir if self._app_dir is not None else app_paths.app_dir()
         batch_id = (specs[0].batch_id or "").strip() or uuid.uuid4().hex
         total = max(len(specs), max((spec.task_total or 0) for spec in specs))
-        prepared: list[tuple[RunSpec, str, EngineAdapter, LaunchPlan]] = []
+        prepared: list[tuple[RunSpec, str, EngineAdapter, LaunchPlan, bool]] = []
         for index, spec in enumerate(specs, start=1):
             spec = replace(
                 spec, batch_id=batch_id, task_index=spec.task_index or index, task_total=total,
@@ -461,10 +502,12 @@ class InferenceManager:
             engine_id = (spec.engine_id or settings.inference_engine or default_engine_id()).strip()
             adapter = get_engine(engine_id)
             plan = adapter.prepare(
-                spec, settings,
-                app_dir=self._app_dir if self._app_dir is not None else app_paths.app_dir(),
+                spec, settings, app_dir=app_dir,
             )
-            prepared.append((spec, engine_id, adapter, plan))
+            spec, plan, shared_service = self._sync_to_background_service(
+                spec, adapter, settings, plan,
+            )
+            prepared.append((spec, engine_id, adapter, plan, shared_service))
 
         failure: InferenceError | None = None
         live_ids: list[str] = []
@@ -480,8 +523,10 @@ class InferenceManager:
             created = time.time()
             pending: deque[_PendingTask] = deque()
             run_ids: list[str] = []
-            for index, (spec, engine_id, adapter, plan) in enumerate(prepared, start=1):
-                self._check_port_locked(plan)
+            for index, (spec, engine_id, adapter, plan, shared_service) in enumerate(prepared, start=1):
+                self._check_port_locked(
+                    plan, shared_service_engine=engine_id if shared_service else "",
+                )
                 run_id = uuid.uuid4().hex[:12]
                 snapshot = RunSnapshot(
                     run_id=run_id, model_id=spec.model_id, model_name=spec.model_name,
@@ -496,6 +541,7 @@ class InferenceManager:
                 pending.append(_PendingTask(
                     run_id=run_id, spec=spec, engine_id=engine_id,
                     adapter=adapter, plan=plan, created_at=snapshot.created_at,
+                    shared_service=shared_service,
                 ))
             batch = _Batch(batch_id=batch_id, max_parallel=limit, pending=pending)
             self._batches[batch_id] = batch
@@ -542,6 +588,7 @@ class InferenceManager:
                 self._launch_prepared(
                     task.spec, task.run_id, task.created_at, task.engine_id,
                     task.adapter, task.plan, emit=False,
+                    shared_service=task.shared_service,
                 )
             except InferenceError as exc:
                 record = self._records.get(task.run_id)

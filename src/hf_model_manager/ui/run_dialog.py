@@ -218,6 +218,8 @@ class RunModelDialog(QDialog):
         self.ngl_spin.setRange(0, 1000)
         self.ngl_spin.setValue(99)
         self.ngl_spin.setMinimumHeight(38)
+        self._saved_ngl = self.ngl_spin.value()
+        self._device_is_cpu = False
         self.ctx_spin = SpinBox()
         self.ctx_spin.setRange(256, 2_000_000)
         self.ctx_spin.setSingleStep(512)
@@ -236,16 +238,19 @@ class RunModelDialog(QDialog):
         self.port_auto_btn = make_button(tr("run.port_auto"), "secondary", "spark")
         self.port_auto_btn.clicked.connect(self._pick_port)
 
-        def cell(r: int, c: int, key: str, widget: QWidget, span: int = 1) -> None:
+        def cell(r: int, c: int, key: str, widget: QWidget, span: int = 1) -> QWidget:
             box = QVBoxLayout()
             box.setSpacing(5)
             lbl = QLabel(tr(key))
             lbl.setStyleSheet(f"color: {C.TEXT_MUTED}; font-size: 9pt; font-weight: 600;")
             box.addWidget(lbl)
             box.addWidget(widget)
-            grid.addLayout(box, r, c, 1, span)
+            field = QWidget(self.server_box)
+            field.setLayout(box)
+            grid.addWidget(field, r, c, 1, span)
+            return field
 
-        cell(0, 0, "run.ngl", self.ngl_spin)
+        self.ngl_field = cell(0, 0, "run.ngl", self.ngl_spin)
         cell(0, 1, "run.ctx_size", self.ctx_spin)
         cell(0, 2, "run.threads", self.threads_spin)
         host_row = QHBoxLayout()
@@ -391,6 +396,7 @@ class RunModelDialog(QDialog):
 
         self.engine_combo.currentIndexChanged.connect(self._on_engine_changed)
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
+        self.device_combo.currentIndexChanged.connect(self._on_device_changed)
         self.model_file_combo.currentIndexChanged.connect(self._on_model_file_changed)
         self.tts_split_toggle.toggled.connect(self._on_tts_split_toggled)
         self._on_engine_changed()
@@ -450,16 +456,22 @@ class RunModelDialog(QDialog):
         self.device_box.setVisible(supported)
         error = ""
         if supported:
+            self.device_combo.addItem(self.ctx.tr("run.device_cpu"), "none")
             try:
                 devices = adapter.list_devices(self.ctx.settings, app_dir=app_paths.app_dir())
             except Exception as exc:  # noqa: BLE001
                 devices = []
                 error = str(exc)
             for ident, label in devices:
+                # The explicit CPU option always maps to --device none, so a
+                # probed CPU backend entry would be a conflicting duplicate.
+                if ident.casefold() == "cpu":
+                    continue
                 self.device_combo.addItem(label, ident)
             self.device_combo.setCurrentIndex(0)
             self.device_combo.setToolTip(self.device_combo.currentText())
         self.device_combo.blockSignals(False)
+        self._on_device_changed()
         if error:
             self.device_hint.setStyleSheet(f"color: {C.WARN}; font-size: 8.5pt;")
             self.device_hint.setText(self.ctx.tr("run.device_error", detail=error))
@@ -467,16 +479,56 @@ class RunModelDialog(QDialog):
             self.device_hint.setStyleSheet(f"color: {C.TEXT_FAINT}; font-size: 8.5pt;")
             self.device_hint.setText(self.ctx.tr("run.device_hint"))
 
+    def _on_device_changed(self) -> None:
+        """CPU disables GPU layers and runs with -ngl 0; restore saved ngl on return."""
+        cpu = str(self.device_combo.currentData() or "") == "none"
+        if cpu != self._device_is_cpu:
+            if cpu:
+                self._saved_ngl = self.ngl_spin.value()
+                self.ngl_spin.setValue(0)
+            else:
+                self.ngl_spin.setValue(self._saved_ngl)
+            self._device_is_cpu = cpu
+        self.ngl_spin.setEnabled(not cpu)
+        QTimer.singleShot(0, self._fit_to_content)
+
     def _on_mode_changed(self) -> None:
         mode = self.mode_combo.currentData() or "server"
         self.server_box.setVisible(mode == "server")
         self.tts_box.setVisible(mode == "tts")
         self.tts_hint.setVisible(mode == "tts")
         self.parallel_box.setVisible(mode == "tts" and self.tts_split_toggle.isChecked())
+        self._refresh_service_lock()
         self._update_executable_hint()
         # Layout invalidation caused by hiding a whole section is posted to
         # the event loop; fit once it has been processed.
         QTimer.singleShot(0, self._fit_to_content)
+
+    def _refresh_service_lock(self) -> None:
+        """Lock host/port while a llama.cpp server service is already running."""
+        mode = self.mode_combo.currentData() or "server"
+        endpoint = None
+        if mode == "server":
+            engine_id = str(self.engine_combo.currentData() or "")
+            try:
+                adapter = get_engine(engine_id)
+                endpoint = adapter.background_service_address(
+                    self.ctx.settings, app_dir=app_paths.app_dir(),
+                )
+            except Exception:  # noqa: BLE001 - probing must never break the dialog
+                endpoint = None
+        locked = endpoint is not None
+        if locked:
+            host, port = endpoint
+            self.host_edit.setText(host)
+            self.port_spin.setValue(int(port))
+        self.host_edit.setEnabled(not locked)
+        self.port_spin.setEnabled(not locked)
+        self.port_auto_btn.setEnabled(not locked)
+        tip = self.ctx.tr("run.service_locked_hint") if locked else ""
+        self.host_edit.setToolTip(tip)
+        self.port_spin.setToolTip(tip)
+        self.port_auto_btn.setToolTip(tip)
 
     def _on_tts_split_toggled(self, checked: bool) -> None:
         mode = self.mode_combo.currentData() or "server"
@@ -644,6 +696,7 @@ class RunModelDialog(QDialog):
         if manager is None:
             self._show_error(tr("run.error", detail="inference manager unavailable"))
             return
+        self._refresh_service_lock()
         model_path = str(self.model_file_combo.currentData() or "")
         if not model_path:
             self._show_error(tr("run.no_gguf"))

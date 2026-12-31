@@ -59,6 +59,7 @@ class AppContext:
     window: object | None = None
     toast: Callable[[str, str], None] = lambda text, kind="info": None
     navigate: Callable[[str], None] = lambda page: None
+    tray: object | None = None
 
     @property
     def settings(self) -> Settings:

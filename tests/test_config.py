@@ -7,7 +7,10 @@ import pytest
 from huggingface_hub import constants as hf_constants
 
 from hf_model_manager.config import (
+    CLOSE_ACTION_EXIT,
+    CLOSE_ACTIONS,
     CONCURRENCY_MAX,
+    DEFAULT_CLOSE_ACTION,
     DEFAULT_ENDPOINT,
     DEFAULT_THEME,
     MIRROR_ENDPOINT,
@@ -33,6 +36,8 @@ def test_defaults_match_spec():
     assert s.effective_token == ""
     assert s.language == "zh_CN"
     assert s.theme == DEFAULT_THEME == "dark"
+    assert s.close_action == DEFAULT_CLOSE_ACTION == "tray"
+    assert CLOSE_ACTIONS == ("tray", "exit")
     assert s.uses_default_download_dir
     assert s.effective_download_dir == Path(hf_constants.HF_HUB_CACHE)
 
@@ -123,6 +128,7 @@ def test_sanitized_clamps_and_filters():
         hf_token=" Bearer hf_x ",
         language="fr_FR",
         theme="neon",
+        close_action="invalid",
     ).sanitized()
     assert s.endpoint == "https://example.com"
     assert s.download_dir == ""
@@ -132,6 +138,8 @@ def test_sanitized_clamps_and_filters():
     assert s.hf_token == "hf_x"
     assert s.language == "zh_CN"
     assert s.theme == DEFAULT_THEME
+    assert s.close_action == DEFAULT_CLOSE_ACTION
+    assert Settings(close_action=CLOSE_ACTION_EXIT).sanitized().close_action == CLOSE_ACTION_EXIT
     assert THEMES == ("dark", "light")
     assert Settings(theme="light").sanitized().theme == "light"
     assert Settings(max_concurrent=0, speed_limit_kbps="abc").sanitized().max_concurrent == 1
@@ -153,6 +161,7 @@ def test_store_roundtrip_and_atomic_write(tmp_path):
             hf_token="hf_roundtrip",
             language="en_US",
             theme="light",
+            close_action="exit",
         )
     )
     assert saved.language == "en_US"
@@ -162,6 +171,7 @@ def test_store_roundtrip_and_atomic_write(tmp_path):
     assert data["max_concurrent"] == 3
     assert data["language"] == "en_US"
     assert data["theme"] == "light"
+    assert data["close_action"] == "exit"
     assert data["hf_token"] == "hf_roundtrip"
 
     reloaded = SettingsStore(path).get()

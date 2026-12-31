@@ -73,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
             delay_ms = max(100, int(float(smoke) * 1000))
         except ValueError:
             delay_ms = 1500
-        QTimer.singleShot(delay_ms, app.quit)
+        QTimer.singleShot(delay_ms, lambda: app.exit(0))
     try:
         return int(app.exec())
     finally:

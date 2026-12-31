@@ -222,10 +222,10 @@ def test_run_dialog_lists_devices_and_passes_selected_device(app, ui_ctx, inf_en
     try:
         assert not dialog.device_box.isHidden()
         assert [dialog.device_combo.itemData(i) for i in range(dialog.device_combo.count())] == [
-            "", "CUDA0", "CPU",
+            "", "none", "CUDA0",
         ]
         assert [dialog.device_combo.itemText(i) for i in range(dialog.device_combo.count())] == [
-            ui_ctx.tr("run.device_none"), "CUDA0: Test GPU", "CPU: Test CPU",
+            ui_ctx.tr("run.device_none"), ui_ctx.tr("run.device_cpu"), "CUDA0: Test GPU",
         ]
         assert dialog.device_combo.currentData() == ""
         assert dialog.device_hint.text() == ui_ctx.tr("run.device_hint")
@@ -243,12 +243,14 @@ def test_run_dialog_lists_devices_and_passes_selected_device(app, ui_ctx, inf_en
             tts_dialog.mode_combo.setCurrentIndex(tts_dialog.mode_combo.findData("tts"))
             tts_dialog.prompt_edit.setPlainText("hello")
             tts_dialog.output_edit.setText(str(model_path.parent / "device.wav"))
-            tts_dialog.device_combo.setCurrentIndex(tts_dialog.device_combo.findData("CPU"))
+            tts_dialog.device_combo.setCurrentIndex(tts_dialog.device_combo.findData("none"))
             tts_dialog.run_btn.click()
             tts_run = tts_dialog.started_run
             assert tts_run is not None and tts_run.mode == "tts"
             idx = list(tts_run.argv).index("--device")
-            assert list(tts_run.argv[idx:idx + 2]) == ["--device", "CPU"]
+            assert list(tts_run.argv[idx:idx + 2]) == ["--device", "none"]
+            ngl_idx = list(tts_run.argv).index("-ngl")
+            assert list(tts_run.argv[ngl_idx:ngl_idx + 2]) == ["-ngl", "0"]
         finally:
             tts_dialog.close()
     finally:
@@ -266,13 +268,101 @@ def test_run_dialog_device_list_failure_keeps_default_and_shows_hint(app, ui_ctx
     dialog = RunModelDialog(ui_ctx, _local_model(model_path))
     try:
         assert not dialog.device_box.isHidden()
-        assert dialog.device_combo.count() == 1
+        assert dialog.device_combo.count() == 2
+        assert [dialog.device_combo.itemData(i) for i in range(dialog.device_combo.count())] == ["", "none"]
         assert dialog.device_combo.currentData() == ""
         assert "no backend available" in dialog.device_hint.text()
         assert dialog.error_label.isHidden()
         dialog.run_btn.click()
         run = dialog.started_run
         assert run is not None and "--device" not in run.argv
+    finally:
+        dialog.close()
+
+
+def test_run_dialog_cpu_disables_ngl_and_restores_value(app, ui_ctx, inf_env, monkeypatch):
+    from hf_model_manager.core.inference.llama_cpp import LlamaCppAdapter
+
+    monkeypatch.setattr(
+        LlamaCppAdapter, "list_devices",
+        lambda self, settings, app_dir=None: [("CUDA0", "CUDA0: Test GPU")],
+    )
+    _manager, _store, _events, model_path = inf_env
+    dialog = RunModelDialog(ui_ctx, _local_model(model_path))
+    try:
+        assert not dialog.ngl_field.isHidden()
+        assert dialog.ngl_spin.isEnabled()
+        dialog.ngl_spin.setValue(17)
+        dialog.device_combo.setCurrentIndex(dialog.device_combo.findData("none"))
+        assert not dialog.ngl_field.isHidden()
+        assert not dialog.ngl_spin.isEnabled()
+        assert dialog.ngl_spin.value() == 0
+        dialog.run_btn.click()
+        run = dialog.started_run
+        assert run is not None
+        idx = list(run.argv).index("--device")
+        assert list(run.argv[idx:idx + 2]) == ["--device", "none"]
+        ngl_idx = list(run.argv).index("-ngl")
+        assert list(run.argv[ngl_idx:ngl_idx + 2]) == ["-ngl", "0"]
+    finally:
+        dialog.close()
+
+    dialog = RunModelDialog(ui_ctx, _local_model(model_path))
+    try:
+        dialog.ngl_spin.setValue(17)
+        dialog.device_combo.setCurrentIndex(dialog.device_combo.findData("none"))
+        assert not dialog.ngl_field.isHidden()
+        assert not dialog.ngl_spin.isEnabled()
+        dialog.device_combo.setCurrentIndex(dialog.device_combo.findData("CUDA0"))
+        assert not dialog.ngl_field.isHidden()
+        assert dialog.ngl_spin.isEnabled()
+        assert dialog.ngl_spin.value() == 17
+    finally:
+        dialog.close()
+
+
+def test_run_dialog_locks_host_and_port_for_running_service(app, ui_ctx, inf_env, monkeypatch):
+    from hf_model_manager.core.inference.llama_cpp import LlamaCppAdapter
+
+    def fake_address(self, settings, app_dir=None):
+        return ("127.0.0.1", 8155)
+
+    monkeypatch.setattr(LlamaCppAdapter, "background_service_address", fake_address)
+    _manager, _store, _events, model_path = inf_env
+    dialog = RunModelDialog(ui_ctx, _local_model(model_path))
+    try:
+        assert dialog.host_edit.text() == "127.0.0.1"
+        assert dialog.port_spin.value() == 8155
+        assert not dialog.host_edit.isEnabled()
+        assert not dialog.port_spin.isEnabled()
+        assert not dialog.port_auto_btn.isEnabled()
+        assert dialog.host_edit.toolTip() == ui_ctx.tr("run.service_locked_hint")
+
+        dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData("tts"))
+        assert dialog.host_edit.isEnabled()
+        assert dialog.port_spin.isEnabled()
+        assert dialog.port_auto_btn.isEnabled()
+        assert dialog.host_edit.toolTip() == ""
+
+        dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData("server"))
+        assert not dialog.host_edit.isEnabled()
+        assert not dialog.port_spin.isEnabled()
+        assert not dialog.port_auto_btn.isEnabled()
+
+        dialog.run_btn.click()
+        run = dialog.started_run
+        assert run is not None and run.host == "127.0.0.1" and run.port == 8155
+        argv = list(run.argv)
+        assert argv[argv.index("--port") + 1] == "8155"
+
+        monkeypatch.setattr(
+            LlamaCppAdapter, "background_service_address",
+            lambda self, settings, app_dir=None: None,
+        )
+        dialog._refresh_service_lock()
+        assert dialog.host_edit.isEnabled()
+        assert dialog.port_spin.isEnabled()
+        assert dialog.port_auto_btn.isEnabled()
     finally:
         dialog.close()
 

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from ..core.download import ACTIVE_STATUSES, EVENT_STRUCTURE, EVENT_TICK
 from ..core.inference import ACTIVE_STATUSES as RUN_ACTIVE, EVENT_INFERENCE, group_runs
 from . import icons
+from .close_behavior import WindowCloseHandler
 from .context import AppContext
 from .pages.browse import BrowsePage
 from .pages.downloads import DownloadsPage
@@ -23,6 +24,7 @@ from .pages.local import LocalPage
 from .pages.settings import SettingsPage
 from .run_panel import RunStatusPanel
 from .theme import C, RADIUS_MD, apply_theme, current_theme, qcolor
+from .tray import SystemTray
 from .widgets import FadeStack, ToastHost
 
 NAV_ORDER = ("browse", "downloads", "local", "settings")
@@ -290,6 +292,8 @@ class MainWindow(QMainWindow):
         ctx.window = self
         ctx.toast = self.show_toast
         ctx.navigate = self.navigate
+        self._tray = self._ensure_tray()
+        self._close_handler = WindowCloseHandler(self, ctx, self._tray)
 
         self.setWindowTitle(ctx.tr("app.title"))
         self.setWindowIcon(icons.app_icon())
@@ -348,6 +352,27 @@ class MainWindow(QMainWindow):
         self.run_panel.set_runs(initial_runs)
         self.retranslate()
         self.navigate("browse", animate=False)
+
+    def _ensure_tray(self):
+        tray = self.ctx.tray
+        if tray is None:
+            tray = SystemTray(self.ctx)
+            self.ctx.tray = tray
+        else:
+            tray.refresh()
+        tray.ensure_visible()
+        return tray
+
+    def show_from_tray(self) -> None:
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def request_quit(self) -> None:
+        self._close_handler.request_quit()
 
     # ------------------------------------------------------------- navigation
     def navigate(self, key: str, animate: bool = True) -> None:
@@ -456,15 +481,9 @@ class MainWindow(QMainWindow):
             if callable(handler):
                 handler()
         self.run_panel.retranslate()
+        tray = self.ctx.tray
+        if tray is not None:
+            tray.retranslate()
 
     def closeEvent(self, event) -> None:
-        try:
-            if self.ctx.inference is not None:
-                self.ctx.inference.shutdown()
-        except Exception:  # noqa: BLE001 - never block closing
-            pass
-        try:
-            self.ctx.manager.shutdown()
-        except Exception:  # noqa: BLE001 - never block closing
-            pass
-        super().closeEvent(event)
+        self._close_handler.close_event(event)
