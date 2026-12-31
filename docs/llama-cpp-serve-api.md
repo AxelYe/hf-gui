@@ -498,8 +498,9 @@ curl http://127.0.0.1:9931/tts \
 | `input`（别名 `prompt`） | 要合成文本，必填 |
 | `lang` | 语言代码（模型相关，如 `en`、`zh`） |
 | `raw_prompt` | 为 `true` 时跳过模型模板预处理（文本归一化、音素转换等），默认 `false` |
-| `voice` | `/props` 中 `voices` 之一；与 `speaker_ref` 互斥；都不传时使用第一个预置音色 |
-| `speaker_ref_b64` | 参考音频 base64，用于音色克隆；模型无音色编码器时拒绝 |
+| `voice` | `/props` 中 `voices` 之一；与 `speaker_ref` / `speaker_ref_b64` 互斥；都不传时使用第一个预置音色 |
+| `speaker_ref` | 参考音频文件，**仅 `multipart/form-data` 文件字段**（不是 JSON 字段）；用于音色克隆；模型无音色编码器时拒绝 |
+| `speaker_ref_b64` | 参考音频 base64，用于音色克隆（JSON 或表单文本字段）；与 `speaker_ref` 同义，两者都传时以上传的文件为准；模型无音色编码器时拒绝 |
 | `speaker_ref_text` | 参考音频文字，部分模型（Fish Audio S2 Pro、Qwen3-TTS 等）用于提升克隆相似度 |
 | `top_k`、`top_p`、`temperature`、`repeat_penalty`（别名 `repetition_penalty`，默认 1.05）、`seed` | 采样参数；`seed=-1` 随机 |
 | `speed` | 语速倍率，默认 1.0；仅部分模型支持，不支持时传非 1.0 会 400 |
@@ -556,6 +557,7 @@ with client.audio.speech.with_streaming_response.create(
 
 | 字段 | 说明 |
 | --- | --- |
+| `model` | 模型名；router/service 模式必填，单模型模式可省略（传了也接受） |
 | `file` | 音频文件，必填；支持模型可解码的音频格式 |
 | `language` | 语言代码（如 `zh`、`en`）；部分模型模板不使用该字段时会附加到提示中 |
 | `prompt` | 提示文本（替换默认 ASR 指令/上下文） |
@@ -568,6 +570,7 @@ with client.audio.speech.with_streaming_response.create(
 
 ```bash
 curl http://127.0.0.1:9931/v1/audio/transcriptions \
+  -F "model=my-model" \
   -F "file=@audio.wav" \
   -F "language=zh" \
   -F "response_format=json"
