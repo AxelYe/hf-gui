@@ -30,6 +30,12 @@ uv run pytest -q
 $env:HF_PREVIEW_THEME='light'; uv run python scripts/ui_preview.py zh_CN 1.5   # 截图输出到 build/screenshots
 ```
 
+## 工作习惯
+- 所有代码必须在 `src/` 目录下，禁止在 `src/` 以外的目录下创建文件或目录。
+- 每次完成任务后，如果项目有新的功能或变更，必须在 `README.md` 中更新说明。
+- 项目文件修改后，自动提交到本地仓库。
+- 开发出现的错误和问题，记录到记忆文件或项目规范中，避免重复出现。
+
 ## 测试与目录提示
 
 - 测试位于 `tests/`，主题相关测试见 `tests/test_theme_switch.py`，推理界面测试见 `tests/test_inference_ui.py`。
