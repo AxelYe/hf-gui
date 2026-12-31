@@ -21,6 +21,9 @@ from hf_model_manager.core.inference import (
 )
 from hf_model_manager.core.inference import manager as manager_module
 from hf_model_manager.core.inference.llama_cpp import LlamaCppAdapter, split_extra_args
+from hf_model_manager.core.inference.llama_cpp import (
+    parse_service_pid, parse_service_status,
+)
 
 
 def _exe(tmp_path: Path, name: str) -> Path:
@@ -506,6 +509,16 @@ def inf_env(tmp_path, monkeypatch):
     FakePopen.instances = []
     FakePopen.fail_with = None
     monkeypatch.setattr(manager_module.subprocess, 'Popen', FakePopen)
+    # Existing tests use FakePopen; keep the optional llama service probe off
+    # unless a test opts into the service lifecycle explicitly.
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'background_service_running',
+        lambda self, plan, settings, app_dir=None: None,
+    )
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'stop_background_service',
+        lambda self, plan, settings, app_dir=None: True,
+    )
     exe = _exe(tmp_path, 'llama')
     tts = _exe(tmp_path, 'llama-tts')
     model = _model(tmp_path)
@@ -836,3 +849,218 @@ def test_manager_shutdown_cancels_queued_tasks(inf_env, tmp_path):
     assert manager.get(runs[1].run_id).status == 'cancelled'
     assert manager.get(runs[2].run_id).status == 'cancelled'
     assert len(FakePopen.instances) == 1
+
+
+def test_parse_service_status_and_pid():
+    assert parse_service_status('service is running (pid 1234)\n') is True
+    assert parse_service_status('service is not running\n') is False
+    assert parse_service_status("error: unknown command 'service'\n") is None
+    assert parse_service_pid('service is running (pid 1234)\n') == 1234
+    assert parse_service_pid('service is not running') is None
+
+
+def test_llama_cpp_service_probe_and_stop(tmp_path, monkeypatch):
+    exe = _exe(tmp_path, 'llama')
+    tts = _exe(tmp_path, 'llama-tts')
+    model = _model(tmp_path)
+    settings = Settings(engine_paths={'llama.cpp': {'server': str(exe), 'tts': str(tts)}})
+    adapter = LlamaCppAdapter()
+    server_plan = adapter.prepare(_spec(model), settings, app_dir=tmp_path)
+    tts_plan = adapter.prepare(
+        _spec(model, mode='tts', prompt='hi', output_path=str(tmp_path / 'out.wav')),
+        settings, app_dir=tmp_path,
+    )
+
+    class Result:
+        def __init__(self, stdout, returncode=0):
+            self.stdout = stdout
+            self.returncode = returncode
+
+    outputs = [
+        Result('service is not running\n', 1),
+        Result('service stopped\n'),
+        Result('service is not running\n', 1),
+        Result('service is running (pid 987)\n'),
+        Result("error: unknown command 'service'\n", 1),
+    ]
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append((list(argv), kwargs))
+        return outputs.pop(0)
+
+    monkeypatch.setattr('hf_model_manager.core.inference.llama_cpp.subprocess.run', fake_run)
+    assert adapter.background_service_running(server_plan, settings, tmp_path) is False
+    assert adapter.stop_background_service(server_plan, settings, tmp_path) is True
+    assert adapter.background_service_running(server_plan, settings, tmp_path) is True
+    assert adapter.background_service_running(server_plan, settings, tmp_path) is None
+    assert adapter.background_service_running(tts_plan, settings, tmp_path) is None
+    assert [argv for argv, _ in calls] == [
+        [str(exe.resolve()), 'service', 'status'],
+        [str(exe.resolve()), 'service', 'stop'],
+        [str(exe.resolve()), 'service', 'status'],
+        [str(exe.resolve()), 'service', 'status'],
+        [str(exe.resolve()), 'service', 'status'],
+    ]
+    assert all(kwargs['cwd'] == str(exe.resolve().parent) for _, kwargs in calls)
+    assert all(kwargs['stderr'] == subprocess.STDOUT for _, kwargs in calls)
+
+
+def test_llama_cpp_stop_service_falls_back_to_pid_on_timeout(tmp_path, monkeypatch):
+    exe = _exe(tmp_path, 'llama')
+    model = _model(tmp_path)
+    settings = Settings(engine_paths={'llama.cpp': {'server': str(exe)}})
+    adapter = LlamaCppAdapter()
+    plan = adapter.prepare(_spec(model), settings, app_dir=tmp_path)
+    calls = []
+    killed = []
+
+    class Result:
+        returncode = 0
+        stdout = ''
+
+    def fake_run(argv, **kwargs):
+        calls.append(list(argv[1:]))
+        if argv[1] == 'stop':
+            raise subprocess.TimeoutExpired(argv, kwargs.get('timeout', 0))
+        result = Result()
+        result.stdout = (
+            'service is not running\n' if killed
+            else 'service is running (pid 4321)\n'
+        )
+        return result
+
+    monkeypatch.setattr('hf_model_manager.core.inference.llama_cpp.subprocess.run', fake_run)
+    monkeypatch.setattr(
+        LlamaCppAdapter, '_kill_service_pid', staticmethod(lambda pid: killed.append(pid)),
+    )
+    assert adapter.stop_background_service(plan, settings, tmp_path) is True
+    assert killed == [4321]
+    assert calls == [
+        ['service', 'stop'], ['service', 'status'], ['service', 'status'],
+    ]
+
+
+def test_manager_stops_owned_service_after_last_run_exits(inf_env, monkeypatch):
+    manager, store, events, model = inf_env
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'background_service_running',
+        lambda self, plan, settings, app_dir=None: False,
+    )
+    stopped = []
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'stop_background_service',
+        lambda self, plan, settings, app_dir=None: stopped.append(plan.port) or True,
+    )
+    first = manager.start(_spec(model, port=8150))
+    second = manager.start(_spec(model, model_id='org/other', model_name='Other', port=8151))
+    manager.stop(first.run_id)
+    wait_until(lambda: manager.get(first.run_id).status == 'stopped', timeout=3)
+    time.sleep(0.1)
+    assert stopped == []
+    manager.stop(second.run_id)
+    wait_until(lambda: manager.get(second.run_id).status == 'stopped', timeout=3)
+    assert stopped == [8151]
+    first_log = Path(first.log_path).read_text(encoding='utf-8')
+    second_log = Path(second.log_path).read_text(encoding='utf-8')
+    assert '后台服务: 由本次运行启动' in second_log
+    assert '后台服务已停止' in second_log
+    assert '后台服务已停止' not in first_log
+
+
+def test_manager_leaves_preexisting_service_running(inf_env, monkeypatch):
+    manager, store, events, model = inf_env
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'background_service_running',
+        lambda self, plan, settings, app_dir=None: True,
+    )
+    stopped = []
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'stop_background_service',
+        lambda self, plan, settings, app_dir=None: stopped.append(plan) or True,
+    )
+    run = manager.start(_spec(model, port=8152))
+    manager.stop(run.run_id)
+    wait_until(lambda: manager.get(run.run_id).status == 'stopped', timeout=3)
+    assert stopped == []
+    log = Path(run.log_path).read_text(encoding='utf-8')
+    assert '后台服务: 复用已有服务' in log
+    assert '后台服务已停止' not in log
+
+
+def test_manager_stops_owned_service_when_run_exits_naturally(inf_env, monkeypatch):
+    manager, store, events, model = inf_env
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'background_service_running',
+        lambda self, plan, settings, app_dir=None: False,
+    )
+    stopped = []
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'stop_background_service',
+        lambda self, plan, settings, app_dir=None: stopped.append(plan.port) or True,
+    )
+    run = manager.start(_spec(model, port=8153))
+    FakePopen.instances[-1].finish(0)
+    wait_until(lambda: manager.get(run.run_id).status == 'completed', timeout=3)
+    assert stopped == [8153]
+    log = Path(run.log_path).read_text(encoding='utf-8')
+    assert '后台服务已停止' in log
+
+
+def test_manager_legacy_build_still_kills_process_tree(inf_env, monkeypatch):
+    manager, store, events, model = inf_env
+    stopped = []
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'stop_background_service',
+        lambda self, plan, settings, app_dir=None: stopped.append(plan) or True,
+    )
+    run = manager.start(_spec(model, port=8154))
+    manager.stop(run.run_id)
+    wait_until(lambda: manager.get(run.run_id).status == 'stopped', timeout=3)
+    assert FakePopen.instances[-1].terminated
+    assert stopped == []
+    log = Path(run.log_path).read_text(encoding='utf-8')
+    assert '后台服务:' not in log
+
+
+def test_manager_stopping_service_client_terminates_only_the_client(inf_env, monkeypatch):
+    manager, store, events, model = inf_env
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'background_service_running',
+        lambda self, plan, settings, app_dir=None: False,
+    )
+    monkeypatch.setattr(
+        LlamaCppAdapter, 'stop_background_service',
+        lambda self, plan, settings, app_dir=None: True,
+    )
+    run = manager.start(_spec(model, port=8155))
+    proc = FakePopen.instances[-1]
+    monkeypatch.setattr(
+        manager_module.InferenceManager, '_terminate_tree',
+        staticmethod(lambda process, graceful=True: pytest.fail('service client must not tree-kill')),
+    )
+    manager.stop(run.run_id)
+    wait_until(lambda: manager.get(run.run_id).status == 'stopped', timeout=3)
+    assert proc.terminated and not proc.killed
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='taskkill is Windows-only')
+def test_manager_windows_tree_stop_uses_taskkill(inf_env, monkeypatch):
+    manager, store, events, model = inf_env
+    run = manager.start(_spec(model, port=8156))
+    proc = FakePopen.instances[-1]
+    proc._handle = object()
+    calls = []
+
+    class Done:
+        returncode = 0
+
+    def fake_run(argv, **kwargs):
+        calls.append(list(argv))
+        return Done()
+
+    monkeypatch.setattr(manager_module.subprocess, 'run', fake_run)
+    manager.stop(run.run_id)
+    wait_until(lambda: manager.get(run.run_id).status == 'stopped', timeout=3)
+    assert calls == [['taskkill', '/PID', '4242', '/T', '/F']]
+    assert proc.killed and not proc.terminated

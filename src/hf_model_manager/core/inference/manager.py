@@ -4,13 +4,14 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import signal
 import socket
 import subprocess
 import threading
 import time
 import uuid
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ... import paths as app_paths
@@ -145,6 +146,17 @@ class _Record:
     log_handle: object | None = None
     stop_requested: bool = False
     monitor: threading.Thread | None = None
+    adapter: EngineAdapter | None = None
+    plan: LaunchPlan | None = None
+    uses_service: bool = False
+
+
+@dataclass
+class _ServiceState:
+    """Runs attached to one engine background service and who started it."""
+
+    owned: bool = False
+    runs: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -195,6 +207,7 @@ class InferenceManager:
         self._lock = threading.RLock()
         self._records: dict[str, _Record] = {}
         self._batches: dict[str, _Batch] = {}
+        self._services: dict[str, _ServiceState] = {}
         self._closed = False
 
     # ------------------------------------------------------------- listeners
@@ -300,6 +313,32 @@ class InferenceManager:
         except OSError:
             pass
 
+        # Newer llama.cpp builds turn `llama serve -m ...` into a client of a
+        # background router service.  Probe before launch so a service started
+        # by this run can be stopped later, while a pre-existing one is left
+        # alone.  Adapters without a service report None and keep the old path.
+        service_owned = False
+        uses_service = False
+        try:
+            service_state = adapter.background_service_running(
+                plan, self._store.get(),
+                app_dir=self._app_dir if self._app_dir is not None else app_paths.app_dir(),
+            )
+        except Exception:  # noqa: BLE001 - probing must never block launch
+            service_state = None
+        if service_state is not None:
+            uses_service = True
+            service_owned = service_state is False
+            if uses_service:
+                try:
+                    log_handle.write(
+                        f"[{_timestamp()}] 后台服务: "
+                        f"{'由本次运行启动' if service_owned else '复用已有服务'}\n"
+                    )
+                    log_handle.flush()
+                except OSError:
+                    pass
+
         kwargs = {
             "cwd": plan.cwd or None,
             "stdin": subprocess.DEVNULL,
@@ -314,6 +353,9 @@ class InferenceManager:
                 getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
                 | getattr(subprocess, "CREATE_NO_WINDOW", 0)
             )
+        else:
+            # Own process group so POSIX stop can terminate the whole tree.
+            kwargs["start_new_session"] = True
         try:
             process = subprocess.Popen(list(argv), **kwargs)
         except (OSError, ValueError) as exc:
@@ -350,9 +392,20 @@ class InferenceManager:
             batch_id=spec.batch_id, task_index=spec.task_index,
             task_total=spec.task_total,
         )
-        record = _Record(snapshot=snapshot, process=process, log_handle=log_handle)
+        record = _Record(
+            snapshot=snapshot, process=process, log_handle=log_handle,
+            adapter=adapter, plan=plan, uses_service=uses_service,
+        )
         with self._lock:
             self._records[run_id] = record
+            if uses_service:
+                state = self._services.get(adapter.id)
+                if state is None:
+                    state = _ServiceState(owned=service_owned)
+                    self._services[adapter.id] = state
+                elif service_owned:
+                    state.owned = True
+                state.runs.add(run_id)
         if emit:
             self._emit()
         thread = threading.Thread(
@@ -528,7 +581,7 @@ class InferenceManager:
         self._batches.pop(batch_id, None)
 
     def _stop_many(self, run_ids) -> int:
-        to_terminate: list[tuple[str, subprocess.Popen]] = []
+        to_terminate: list[tuple[str, subprocess.Popen, bool]] = []
         affected_batches: set[str] = set()
         changed = 0
         with self._lock:
@@ -554,16 +607,18 @@ class InferenceManager:
                     process = record.process
                     record.snapshot = replace(record.snapshot, status=STATUS_STOPPING)
                     if process is not None:
-                        to_terminate.append((run_id, process))
+                        # Service clients are stopped alone: _watch stops the
+                        # shared service once the last attached run exits.
+                        to_terminate.append((run_id, process, not record.uses_service))
                     changed += 1
             for batch_id in affected_batches:
                 self._prune_batch_locked(batch_id)
         if not changed:
             return 0
         self._emit()
-        for run_id, process in to_terminate:
+        for run_id, process, tree in to_terminate:
             threading.Thread(
-                target=self._terminate, args=(process,),
+                target=self._terminate, args=(process, True, tree),
                 name=f"inference-stop-{run_id[:6]}", daemon=True,
             ).start()
         return changed
@@ -597,7 +652,7 @@ class InferenceManager:
         cancelled_queued = False
         with self._lock:
             self._closed = True
-            targets: list[tuple[subprocess.Popen, str]] = []
+            targets: list[tuple[subprocess.Popen, str, bool]] = []
             monitors: list[threading.Thread] = []
             for batch in self._batches.values():
                 for task in batch.pending:
@@ -616,21 +671,24 @@ class InferenceManager:
                     record.stop_requested = True
                     record.snapshot = replace(record.snapshot, status=STATUS_STOPPING)
                     if record.process is not None:
-                        targets.append((record.process, record.snapshot.run_id))
+                        targets.append((
+                            record.process, record.snapshot.run_id,
+                            not record.uses_service,
+                        ))
                 if record.monitor is not None:
                     monitors.append(record.monitor)
         if targets or cancelled_queued:
             self._emit()
-        for process, _ in targets:
-            self._terminate(process, graceful=False)
+        for process, _, tree in targets:
+            self._terminate(process, graceful=False, tree=tree)
         deadline = time.time() + max(0.0, timeout)
-        for process, _ in targets:
+        for process, _, _ in targets:
             remaining = max(0.0, deadline - time.time())
             try:
                 process.wait(timeout=remaining)
             except (subprocess.TimeoutExpired, OSError):
                 self._kill(process)
-        for process, _ in targets:
+        for process, _, _ in targets:
             try:
                 process.wait(timeout=1.0)
             except (subprocess.TimeoutExpired, OSError):
@@ -675,7 +733,67 @@ class InferenceManager:
 
     # ------------------------------------------------------------- internals
     @staticmethod
-    def _terminate(process: subprocess.Popen, graceful: bool = True) -> None:
+    def _terminate(process: subprocess.Popen, graceful: bool = True,
+                   tree: bool = True) -> None:
+        if tree:
+            InferenceManager._terminate_tree(process, graceful=graceful)
+            return
+        try:
+            if process.poll() is None:
+                process.terminate()
+        except OSError:
+            pass
+        if not graceful:
+            return
+        try:
+            process.wait(timeout=5.0)
+        except (subprocess.TimeoutExpired, OSError):
+            InferenceManager._kill(process)
+
+    @staticmethod
+    def _terminate_tree(process: subprocess.Popen, graceful: bool = True) -> None:
+        """Terminate a process and every descendant it spawned."""
+        if os.name == "nt" and getattr(process, "_handle", None) is not None:
+            # taskkill /T walks the live parent-child chain.  This is what
+            # closes llama.exe serve + its `service run` / `serve-child`
+            # descendants on Windows (terminate() only kills the parent).
+            if process.poll() is None:
+                try:
+                    subprocess.run(
+                        ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL, timeout=10.0,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            try:
+                if process.poll() is None:
+                    process.kill()
+            except OSError:
+                pass
+            return
+        if os.name != "nt":
+            pgid = None
+            try:
+                pgid = os.getpgid(process.pid)
+            except OSError:
+                pass
+            if pgid is not None and pgid != os.getpgrp():
+                try:
+                    os.killpg(pgid, signal.SIGTERM if graceful else signal.SIGKILL)
+                except OSError:
+                    pass
+                if graceful:
+                    try:
+                        process.wait(timeout=5.0)
+                    except (subprocess.TimeoutExpired, OSError):
+                        try:
+                            os.killpg(pgid, signal.SIGKILL)
+                        except OSError:
+                            pass
+                return
+        # Fallback for fake processes in tests and platforms without groups.
         try:
             if process.poll() is None:
                 process.terminate()
@@ -709,11 +827,23 @@ class InferenceManager:
                 return
             stop_requested = record.stop_requested
             previous = record.snapshot
+            service_cleanup = self._release_service_locked(run_id)
         try:
             log_handle.write(f"\n[{_timestamp()}] 进程已退出，退出码 {exit_code}\n")
             log_handle.flush()
         except (OSError, ValueError):
             pass
+        if service_cleanup is not None:
+            adapter, plan = service_cleanup
+            stopped = self._stop_service(adapter, plan)
+            try:
+                log_handle.write(
+                    f"[{_timestamp()}] 后台服务"
+                    f"{'已停止' if stopped else '停止失败，请检查 llama service status'}\n"
+                )
+                log_handle.flush()
+            except (OSError, ValueError):
+                pass
         self._close_log(log_handle)
         if stop_requested:
             status, error = STATUS_STOPPED, ""
@@ -743,3 +873,33 @@ class InferenceManager:
             log_handle.close()
         except (OSError, ValueError):
             pass
+
+    def _release_service_locked(self, run_id: str):
+        """Detach *run_id* from its background service.
+
+        Returns ``(adapter, plan)`` when this was the last attached run and the
+        service was started by one of our runs, so the caller should stop it.
+        """
+        record = self._records.get(run_id)
+        if (record is None or not record.uses_service
+                or record.adapter is None or record.plan is None):
+            return None
+        state = self._services.get(record.adapter.id)
+        if state is None:
+            return None
+        state.runs.discard(run_id)
+        if state.runs:
+            return None
+        self._services.pop(record.adapter.id, None)
+        if not state.owned:
+            return None
+        return record.adapter, record.plan
+
+    def _stop_service(self, adapter: EngineAdapter, plan: LaunchPlan) -> bool:
+        try:
+            return bool(adapter.stop_background_service(
+                plan, self._store.get(),
+                app_dir=self._app_dir if self._app_dir is not None else app_paths.app_dir(),
+            ))
+        except Exception:  # noqa: BLE001 - cleanup must not break the watcher
+            return False

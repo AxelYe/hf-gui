@@ -1155,6 +1155,22 @@ class ActionMenu(QMenu):
         super().resizeEvent(event)
         self._round_menu()
 
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        # Native QMenu popups do not always paint the QSS `border` reliably
+        # (most visibly on Windows), so draw the themed outline explicitly.
+        # Keep it inside the rounded mask and above the menu items.
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(C.BORDER_LIGHT), 1.0))
+        painter.drawRoundedRect(
+            QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+            RADIUS_SM,
+            RADIUS_SM,
+        )
+        painter.end()
+
     def popup_for(self, anchor: QWidget) -> None:
         """Open below the anchor, right-aligned, flipping up near screen edges."""
         self._sync_palette()

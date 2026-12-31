@@ -5,7 +5,9 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
+import time
 from pathlib import Path
 
 from ... import paths as app_paths
@@ -125,6 +127,30 @@ def split_extra_args(text: str) -> list[str]:
 
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _DEVICE_LINE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_.+-]*)\s*:\s*(.+?)\s*$")
+_SERVICE_PID_RE = re.compile(r"service is running \(pid (\d+)\)", re.IGNORECASE)
+_SERVICE_STATUS_TIMEOUT = 5.0
+_SERVICE_STOP_TIMEOUT = 10.0
+
+
+def parse_service_status(output: str) -> bool | None:
+    """Parse ``llama service status`` output: True/False, or None if unsupported."""
+    text = (output or "").lower()
+    if "service is not running" in text:
+        return False
+    if "service is running" in text:
+        return True
+    return None
+
+
+def parse_service_pid(output: str) -> int | None:
+    """Extract the service PID from ``llama service status`` output."""
+    match = _SERVICE_PID_RE.search(output or "")
+    if match is None:
+        return None
+    try:
+        return int(match.group(1))
+    except ValueError:
+        return None
 
 
 def parse_devices(output: str) -> list[tuple[str, str]]:
@@ -247,6 +273,88 @@ class LlamaCppAdapter(EngineAdapter):
             suffix = f": {detail}" if detail else ""
             raise InferenceError(f"llama-cli --list-devices failed (exit {completed.returncode}){suffix}")
         return parse_devices(output)
+
+    # ------------------------------------------------------- background service
+    @staticmethod
+    def _service_command(plan: LaunchPlan, *args: str, timeout: float):
+        exe = plan.argv[0]
+        kwargs: dict = dict(
+            cwd=plan.cwd or str(Path(exe).parent), stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            encoding="utf-8", errors="replace", timeout=timeout,
+        )
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        return subprocess.run([exe, "service", *args], **kwargs)
+
+    def background_service_running(self, plan: LaunchPlan, settings: Settings,
+                                   app_dir: Path | None = None) -> bool | None:
+        """Probe llama's shared service; older builds lack the ``service`` command.
+
+        Only server runs are probed: ``llama serve -m`` may start and attach to
+        a background router, while ``llama-tts`` never uses a service.
+        """
+        if plan.port is None:
+            return None
+        try:
+            completed = self._service_command(plan, "status", timeout=_SERVICE_STATUS_TIMEOUT)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return parse_service_status(completed.stdout or "")
+
+    def stop_background_service(self, plan: LaunchPlan, settings: Settings,
+                                app_dir: Path | None = None) -> bool:
+        """Stop llama's background router with ``llama service stop``.
+
+        Falls back to terminating the PID reported by ``service status`` when
+        the stop request times out or leaves the service running.
+        """
+        try:
+            completed = self._service_command(plan, "stop", timeout=_SERVICE_STOP_TIMEOUT)
+            output = completed.stdout or ""
+            if parse_service_status(output) is False:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+        try:
+            status = self._service_command(plan, "status", timeout=_SERVICE_STATUS_TIMEOUT)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if parse_service_status(status.stdout or "") is False:
+            return True
+        pid = parse_service_pid(status.stdout or "")
+        if pid is None:
+            return False
+        self._kill_service_pid(pid)
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            try:
+                check = self._service_command(plan, "status", timeout=_SERVICE_STATUS_TIMEOUT)
+            except (OSError, subprocess.SubprocessError):
+                return False
+            if parse_service_status(check.stdout or "") is not True:
+                return True
+            time.sleep(0.1)
+        return False
+
+    @staticmethod
+    def _kill_service_pid(pid: int) -> None:
+        if pid <= 0:
+            return
+        try:
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/PID", str(pid), "/T", "/F"],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, timeout=5.0,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            else:
+                os.kill(pid, signal.SIGTERM)
+                time.sleep(0.5)
+                os.kill(pid, signal.SIGKILL)
+        except (OSError, subprocess.SubprocessError):
+            pass
 
     # ---------------------------------------------------------------- launch
     def prepare(self, spec: RunSpec, settings: Settings,

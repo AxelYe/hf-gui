@@ -126,6 +126,26 @@ class EngineAdapter(abc.ABC):
         """Return selectable ``(device_id, label)`` pairs for engines using ``--device``."""
         return []
 
+    def background_service_running(self, plan: LaunchPlan, settings: Settings,
+                                   app_dir: Path | None = None) -> bool | None:
+        """Report whether *plan* attaches to a shared background service.
+
+        ``True`` means a service is already running (not owned by this run),
+        ``False`` means the engine supports a service that is currently stopped
+        (launching may start it, so the manager owns it), and ``None`` means the
+        engine has no such service and stopping only terminates its process tree.
+        """
+        return None
+
+    def stop_background_service(self, plan: LaunchPlan, settings: Settings,
+                                app_dir: Path | None = None) -> bool:
+        """Best-effort stop of a background service started by *plan*.
+
+        Return ``True`` once the service is no longer running.  Adapters must
+        not raise; the manager treats any failure as a best-effort cleanup.
+        """
+        return False
+
 
 _REGISTRY: dict[str, EngineAdapter] = {}
 

@@ -135,7 +135,8 @@
 - 运行模型等会动态显隐内容块的模态框：内容变化后调用统一的拟合方法（`RunModelDialog._fit_to_content`），保留当前宽度、按 `heightForWidth(width)` 重算高度并 `resize`；切换是否显示子区块时用 `QTimer.singleShot(0, ...)` 延后到布局失效生效后再拟合，避免 `adjustSize()` 使用过期缓存导致高度变大和底部空白。
 - 运行模型对话框的「运行参数」卡片（`RunModelDialog.params_card`）最大高度固定为 `PARAMS_MAX_HEIGHT = 400`：标题固定，下面的 `params_scroll`（`QScrollArea`）按内容高度自适应，内容超出可用高度时在卡片内部纵向滚动。滚动区高度变化后必须同步刷新待处理布局（`sendPostedEvents(..., LayoutRequest)` 后再次 `activate`）并重新拟合窗口，确保从 llama-tts 切回 llama serve 后卡片收缩且滚动条消失；不要在容器上写裸 `background: transparent`，滚动内容保持透明但后代按钮保留主题背景。
 - Tooltip：`QToolTip` 使用 `SURFACE_3` 背景、`TEXT` 文字、`RADIUS_XS`；`_TooltipThemeSync` 负责把原生 tooltip 窗口调色板与当前主题同步。
-- 弹出菜单统一使用 `ActionMenu`（`ui/widgets.py`，继承 `QMenu`）：背景 `C.SURFACE_2`、边框 `C.BORDER`、圆角 `RADIUS_SM`；在 `showEvent`/`resizeEvent` 中按当前主题同步调色板并重建圆角 mask，不得直接使用未定制的原生 `QMenu` 或沿用旧主题的黑色窗口。
+- 弹出菜单统一使用 `ActionMenu`（`ui/widgets.py`，继承 `QMenu`）：背景 `C.SURFACE_2`、边框 `C.BORDER_LIGHT`、圆角 `RADIUS_SM`；在 `showEvent`/`resizeEvent` 中按当前主题同步调色板并重建圆角 mask，不得直接使用未定制的原生 `QMenu` 或沿用旧主题的黑色窗口。
+- `ActionMenu` 必须在 `paintEvent` 中、菜单项绘制完成之后，用当前主题的 `C.BORDER_LIGHT` 沿 `RADIUS_SM` 圆角显式重绘 1px 边框（矩形内缩 0.5px 以免被抗锯齿和 mask 裁掉）；不得只依赖 QSS 的 `QMenu { border: ... }`。原生弹出层在 Windows 上可能不绘制 QSS 边框，而菜单背景 `C.SURFACE_2` 与卡片背景相同，缺少边框会让菜单与卡片融为一体。
 - `ActionMenu.popup_for(anchor)`：菜单右对齐锚点下方 2px 弹出；下方空间不足时翻到锚点上方，并按可用屏幕区域保留 8px 边距。
 - 菜单项图标在 `action.setData(icon_name)` 中保存图标名，显示前按当前主题 token 重绘；危险操作（删除）使用 `C.ERR`，其余操作使用 `C.TEXT_MUTED`，危险项与普通项之间加分隔线。
 - 菜单关闭（`aboutToHide`）后必须复位触发器状态（如 `chevron-down` 图标），并停止悬停计时器。

@@ -15,7 +15,7 @@ try:
         RADIUS_SM, RADIUS_XS, apply_theme, button_fg_color, button_icon_color,
     )
     from hf_model_manager.ui.widgets import (  # noqa: E402
-        ComboBox, IconButton, Toast, make_button,
+        ActionMenu, ComboBox, IconButton, Toast, make_button,
     )
 except ImportError as exc:  # Missing Qt system libraries on a headless host.
     pytest.skip(f"PySide6 is not usable: {exc}", allow_module_level=True)
@@ -220,4 +220,36 @@ def test_primary_button_keeps_accent_background_inside_scroll_column(app):
         assert color.blue() - color.red() > 30, color.name()
     finally:
         scroll.close()
+        apply_theme(app, "dark")
+
+
+@pytest.mark.parametrize("theme_name", ["dark", "light"])
+def test_action_menu_paints_explicit_border_in_both_themes(app, theme_name):
+    # Regression: the folded-actions menu merged into the card because native
+    # QMenu popups did not reliably paint their QSS border. ActionMenu now
+    # draws the outline itself, even if a stylesheet removes the QMenu border.
+    apply_theme(app, theme_name)
+    menu = ActionMenu()
+    menu.setStyleSheet("QMenu { border: 0px; }")
+    menu.addAction("Open folder")
+    menu.addAction("Copy path")
+    menu.show()
+    app.processEvents()
+    try:
+        image = menu.grab().toImage()
+        width, height = image.width(), image.height()
+        expected = QColor(C.BORDER_LIGHT)
+        samples = [
+            image.pixelColor(0, height // 2),
+            image.pixelColor(width - 1, height // 2),
+            image.pixelColor(width // 2, 0),
+            image.pixelColor(width // 2, height - 1),
+        ]
+        for color in samples:
+            assert color.alpha() == 255
+            assert abs(color.red() - expected.red()) <= 8, color.name()
+            assert abs(color.green() - expected.green()) <= 8, color.name()
+            assert abs(color.blue() - expected.blue()) <= 8, color.name()
+    finally:
+        menu.close()
         apply_theme(app, "dark")
