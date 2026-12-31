@@ -34,6 +34,7 @@ uv run python -m hf_model_manager
 
 ## 使用说明
 
+- llama.cpp `llama serve` 模式 API 文档见 [llama.cpp serve 模式 API 使用文档](docs/llama-cpp-serve-api.md)，涵盖 LLM 对话/补全、多模态、向量与重排、TTS 语音合成、ASR 语音识别（离线转写与实时 WebSocket）、service 模式限制及常见错误排查。
 - 浏览页按 `Ctrl+1`，下载页 `Ctrl+2`，本地模型 `Ctrl+3`，设置 `Ctrl+4`。
 - 浏览页筛选面板包含 API 支持的所有检索字段；顶部快捷筛选为 全部 / GGUF / transformers / safetensors。
 - 设置页修改镜像、代理、HF Token、并发、限速、主题、语言后点「保存」立即生效（切换主题会重建窗口并保留当前位置与窗口大小）；修改下载目录后本地模型页会自动刷新。
