@@ -67,7 +67,7 @@ src/hf_model_manager/
     main_window.py  侧边栏导航、页面栈、事件桥接、快捷键
     context.py      共享应用上下文与系统文件管理器/浏览器打开
   resources/locale/ 内置语言资源
-tests/              160 项 pytest 测试（config / gguf / local_models / hub / download / inference / 后台服务生命周期 / mmproj 匹配 / 设备列表与 --device / TTS 多行拆分 / 多任务进度聚合 / i18n / UI 主题切换、Toast 圆角、模态框自适应高度、推理界面、tooltip 与本地卡片操作折叠）
+tests/              174 项 pytest 测试（config / gguf / local_models / hub / download / inference / 后台服务生命周期 / mmproj 匹配 / 设备列表与 --device / TTS 多行拆分 / 多任务进度聚合 / i18n / UI 主题切换、Toast 圆角、模态框自适应高度、推理界面、tooltip 与本地卡片操作折叠）
 scripts/build.py    Nuitka 单文件构建脚本
 scripts/ui_preview.py 离屏界面截图脚本
 main.py             Nuitka 与命令行入口
@@ -89,7 +89,7 @@ main.py             Nuitka 与命令行入口
 
 - 适配器接口位于 `core/inference/base.py`：实现 `EngineAdapter.modes()`（模式列表）、`resolve_executable(settings, mode, app_dir)`（定位可执行文件）与 `prepare(spec, settings, app_dir)`（校验参数并返回 `LaunchPlan`，包含命令行、工作目录、监听地址/端口、日志路径），调用 `register_engine()` 注册后即出现在运行对话框与设置页，无需修改管理器或界面；
 - `InferenceManager` 统一管理子进程：启动时创建日志文件并把引擎的 stdout/stderr 直接重定向到其中，记录 PID、命令行、引擎/模式、监听地址与端口；进程退出后状态转为 `completed`（退出码 0）、`failed`（非零退出，记录退出码）或 `stopped`（用户主动停止）；
-- `llama serve` 模式使用设置中的 `llama` 可执行文件，默认以 `llama serve -m <模型> --host 127.0.0.1 --port <端口> -c <上下文> -ngl <层数>` 启动，端口会自动避开正在运行的实例；`llama-tts` 模式以 `llama-tts -m <模型> -p <提示词> --output <输出文件> -ngl <层数>` 运行，输出路径相对值按模型目录解析并自动创建父目录；通过 `llama` 同目录的 `llama-cli --list-devices` 解析可用设备（如 `CUDA0`、`CPU`）作为「设备（--device）」选项，选中后在模型/mmproj 参数之后追加 `--device <设备>`，未选择时不追加；线程数大于 0 时追加 `-t`，额外参数原样追加在末尾；开启多行拆分时，对话框先对全部任务做预校验再逐个启动；若后续任务启动失败，已启动的任务会被停止；同一批次的任务共享 `batch_id` 并记录序号与总数（日志中写入 `任务: i/N`），快照层按批次聚合进度供侧边栏与本地卡片展示；启动前通过 `llama service status` 探测后台路由：若由本次运行启动服务，停止或自然退出时调用 `llama service stop` 并复查状态，未停止则按 `service status` 报告的 PID 兜底终止；若复用启动前已有的服务则只停止本次客户端、保留服务；多运行共享同一服务时仅在最后一个关联运行退出后停止；旧版无 `service` 子命令时自动回退为终止整个进程树（Windows 使用 `taskkill /T /F`，POSIX 终止进程组）；
+- `llama serve` 模式使用设置中的 `llama` 可执行文件，默认以 `llama serve -m <模型> --host 127.0.0.1 --port <端口> -c <上下文> -ngl <层数>` 启动，端口会自动避开正在运行的实例；`llama-tts` 模式以 `llama-tts -m <模型> -p <提示词> --output <输出文件> -ngl <层数>` 运行，输出路径相对值按模型目录解析并自动创建父目录；通过 `llama` 同目录的 `llama-cli --list-devices` 解析可用设备（如 `CUDA0`、`CPU`）作为「设备（--device）」选项，选中后在模型/mmproj 参数之后追加 `--device <设备>`，未选择时不追加；线程数大于 0 时追加 `-t`，额外参数原样追加在末尾；开启多行拆分时，对话框先对全部任务做预校验再逐个启动；若后续任务启动失败，已启动的任务会被停止；同一批次的任务共享 `batch_id` 并记录序号与总数（日志中写入 `任务: i/N`），快照层按批次聚合进度供侧边栏与本地卡片展示；启动前通过 `llama service status` 探测后台路由：若由本次运行启动服务，停止或自然退出时调用 `llama service stop` 并复查状态，未停止则按 `service status` 报告的 PID 兜底终止；若复用启动前已有的服务则只停止本次客户端、保留服务；复用时自动对齐该服务的监听地址与端口，并从服务锁文件读取启动时的原始 `--host`，避免 `llama service status` 将 `127.0.0.1` 显示为 `localhost` 导致后续模型改用别名；多运行共享同一服务时仅在最后一个关联运行退出后停止；旧版无 `service` 子命令时自动回退为终止整个进程树（Windows 使用 `taskkill /T /F`，POSIX 终止进程组）；
 - 多模态模型需要 mmproj 时，运行对话框会列出模型文件同目录下所有名称包含 `mmproj` 的 `.gguf` 文件，并按与主模型文件名的词元重合度排序预选最佳匹配（例如 `Qwen2.5-VL-7B` 优先匹配 `mmproj-Qwen2.5-VL-7B-F16.gguf`）；`RunSpec.mmproj_path` 非空时适配器校验文件存在，并在 `-m <模型>` 之后追加 `--mmproj <绝对路径>`（相对路径按模型目录解析），server 与 tts 两种模式均适用；未选择或路径为空白时不追加该参数；
 - 程序退出或关闭主窗口时会停止全部运行中的模型并等待子进程结束。
 
@@ -105,7 +105,7 @@ main.py             Nuitka 与命令行入口
 uv run pytest -q
 ```
 
-共 160 项测试，使用本地 `ThreadingHTTPServer` 模拟文件服务器与 Hub，不依赖外网；推理测试使用可控的假子进程验证启动、停止、日志与失败状态，并覆盖 `llama serve` 子命令与 `llama` 可执行文件解析、设置项标签、`llama service status/stop` 解析与探测、停止超时按 PID 兜底、共享服务仅由最后退出运行清理、已有服务不关闭、自然退出清理、Windows `taskkill /T /F` 进程树终止、`llama-cli --list-devices` 输出解析/调用与失败提示、`--device` 按需透传，mmproj 文件识别、自动匹配排序与 `--mmproj` 参数构建，`llama-tts` 多行拆分的空白归一化、输出编号命名、五行输入高度与多任务启动，以及批次元数据、进度聚合与整批停止；UI 测试在 offscreen 平台下运行，并覆盖 Toast 圆角矩形、运行模型对话框在模式切换、错误提示显隐后的高度自适应，以及设备下拉框的选项填充、默认不选择和选择后启动参数；本地卡片测试覆盖操作折叠菜单、悬停移入菜单保持与离开关闭、双主题弹层着色与 `ActionMenu` 显式边框，以及两列/单列响应式宽度和防裁剪；运行对话框测试覆盖参数卡片 400px 高度上限、内容超高时内部滚动、llama serve 与 llama-tts 切换后的高度收缩复位。
+共 174 项测试，使用本地 `ThreadingHTTPServer` 模拟文件服务器与 Hub，不依赖外网；推理测试使用可控的假子进程验证启动、停止、日志与失败状态，并覆盖 `llama serve` 子命令与 `llama` 可执行文件解析、设置项标签、`llama service status/stop` 解析与探测、共享服务复用原始 host（不采用 localhost 显示别名）、停止超时按 PID 兜底、共享服务仅由最后退出运行清理、已有服务不关闭、自然退出清理、Windows `taskkill /T /F` 进程树终止、`llama-cli --list-devices` 输出解析/调用与失败提示、`--device` 按需透传，mmproj 文件识别、自动匹配排序与 `--mmproj` 参数构建，`llama-tts` 多行拆分的空白归一化、输出编号命名、五行输入高度与多任务启动，以及批次元数据、进度聚合与整批停止；UI 测试在 offscreen 平台下运行，并覆盖 Toast 圆角矩形、运行模型对话框在模式切换、错误提示显隐后的高度自适应，以及设备下拉框的选项填充、默认不选择和选择后启动参数；本地卡片测试覆盖操作折叠菜单、悬停移入菜单保持与离开关闭、双主题弹层着色与 `ActionMenu` 显式边框，以及两列/单列响应式宽度和防裁剪；运行对话框测试覆盖参数卡片 400px 高度上限、内容超高时内部滚动、llama serve 与 llama-tts 切换后的高度收缩复位。
 
 ## 构建单文件
 

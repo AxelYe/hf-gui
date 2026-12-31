@@ -1,6 +1,7 @@
 """Tests for the inference adapter layer, config, and process manager."""
 from __future__ import annotations
 
+import json
 import os
 import socket
 import subprocess
@@ -22,7 +23,7 @@ from hf_model_manager.core.inference import (
 from hf_model_manager.core.inference import manager as manager_module
 from hf_model_manager.core.inference.llama_cpp import LlamaCppAdapter, split_extra_args
 from hf_model_manager.core.inference.llama_cpp import (
-    parse_service_address, parse_service_pid, parse_service_status,
+    parse_service_address, parse_service_pid, parse_service_socket, parse_service_status,
 )
 
 
@@ -913,6 +914,42 @@ def test_llama_cpp_discovers_background_service_address(tmp_path, monkeypatch):
     assert adapter.background_service_address(settings, tmp_path) == ('127.0.0.1', 8155)
     assert calls[0][0] == [str(exe.resolve()), 'service', 'status']
     assert calls[0][1]['cwd'] == str(exe.resolve().parent)
+
+
+def test_service_address_reuses_locked_host_instead_of_localhost_alias(tmp_path, monkeypatch):
+    exe = _exe(tmp_path, 'llama')
+    settings = Settings(engine_paths={'llama.cpp': {'server': str(exe)}})
+    sock = tmp_path / 'service dir' / 'service.sock'
+    sock.parent.mkdir()
+    (sock.parent / 'service.json').write_text(json.dumps({
+        'pid': 987,
+        'url': 'http://localhost:8155',
+        'args': ['serve', '--host', '127.0.0.1', '--port', '8155'],
+    }), encoding='utf-8')
+    status = (
+        'service is running (pid 987)\n'
+        '  address: http://localhost:8155\n'
+        f'  socket:  {sock}\n'
+    )
+
+    class Result:
+        returncode = 0
+        stdout = status
+
+    monkeypatch.setattr(
+        'hf_model_manager.core.inference.llama_cpp.subprocess.run',
+        lambda argv, **kwargs: Result(),
+    )
+    assert parse_service_address(status) == ('localhost', 8155)
+    assert parse_service_socket(status) == str(sock)
+    adapter = LlamaCppAdapter()
+    assert adapter.background_service_address(settings, tmp_path) == ('127.0.0.1', 8155)
+
+    # A stale or unrelated lock file must not override the displayed endpoint.
+    (sock.parent / 'service.json').write_text(json.dumps({
+        'pid': 111, 'args': ['serve', '--host', '0.0.0.0'],
+    }), encoding='utf-8')
+    assert adapter.background_service_address(settings, tmp_path) == ('localhost', 8155)
 
 
 def test_llama_cpp_service_probe_and_stop(tmp_path, monkeypatch):

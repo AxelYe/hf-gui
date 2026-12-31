@@ -1,6 +1,7 @@
 """llama.cpp adapter: llama serve (HTTP server) and llama-tts (speech CLI)."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -130,6 +131,7 @@ _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _DEVICE_LINE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_.+-]*)\s*:\s*(.+?)\s*$")
 _SERVICE_PID_RE = re.compile(r"service is running \(pid (\d+)\)", re.IGNORECASE)
 _SERVICE_ADDRESS_RE = re.compile(r"^\s*address:\s*(\S+)\s*$", re.MULTILINE | re.IGNORECASE)
+_SERVICE_SOCKET_RE = re.compile(r"^\s*socket:\s*(.+?)\s*$", re.MULTILINE | re.IGNORECASE)
 _SERVICE_STATUS_TIMEOUT = 5.0
 _SERVICE_STOP_TIMEOUT = 10.0
 
@@ -175,6 +177,52 @@ def parse_service_address(output: str) -> tuple[str, int] | None:
     if not 1 <= port <= 65535:
         return None
     return host, port
+
+
+def parse_service_socket(output: str) -> str | None:
+    """Extract the service socket path from ``llama service status``."""
+    if parse_service_status(output) is not True:
+        return None
+    match = _SERVICE_SOCKET_RE.search(output or "")
+    return match.group(1).strip() if match is not None else None
+
+
+def _service_locked_host(output: str) -> str | None:
+    """Read the host the running service was started with from its lock file.
+
+    ``llama service status`` prints the display address, where llama.cpp may
+    rewrite a loopback ``127.0.0.1``/``::1`` bind to ``localhost``.  The lock
+    file beside the reported socket keeps the original service arguments, so
+    reuse the real ``--host`` value instead of the display alias.
+    """
+    sock = parse_service_socket(output)
+    if not sock:
+        return None
+    lock_path = Path(sock).parent / "service.json"
+    try:
+        if lock_path.stat().st_size > 1024 * 1024:
+            return None
+        data = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    status_pid = parse_service_pid(output)
+    lock_pid = data.get("pid")
+    if status_pid is not None and lock_pid is not None and lock_pid != status_pid:
+        return None
+    args = data.get("args")
+    if not isinstance(args, list):
+        return None
+    host = ""
+    for index, arg in enumerate(args):
+        if not isinstance(arg, str):
+            continue
+        if arg == "--host" and index + 1 < len(args) and isinstance(args[index + 1], str):
+            host = args[index + 1].strip()
+        elif arg.startswith("--host="):
+            host = arg.split("=", 1)[1].strip()
+    return host or None
 
 
 def parse_devices(output: str) -> list[tuple[str, str]]:
@@ -326,7 +374,12 @@ class LlamaCppAdapter(EngineAdapter):
             )
         except (InferenceError, OSError, subprocess.SubprocessError):
             return None
-        return parse_service_address(completed.stdout or "")
+        output = completed.stdout or ""
+        address = parse_service_address(output)
+        if address is None:
+            return None
+        host, port = address
+        return _service_locked_host(output) or host, port
 
     def background_service_running(self, plan: LaunchPlan, settings: Settings,
                                    app_dir: Path | None = None) -> bool | None:
